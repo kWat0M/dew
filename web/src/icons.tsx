@@ -65,6 +65,10 @@ import region from '@material-symbols/svg-400/rounded/screenshot_region.svg?raw'
 import monitor from '@material-symbols/svg-400/rounded/screenshot_monitor.svg?raw';
 import fileOpen from '@material-symbols/svg-400/rounded/file_open.svg?raw';
 import fileSave from '@material-symbols/svg-400/rounded/file_save.svg?raw';
+import group from '@material-symbols/svg-400/rounded/grid_view.svg?raw';
+import slideshow from '@material-symbols/svg-400/rounded/slideshow.svg?raw';
+import pdf from '@material-symbols/svg-400/rounded/picture_as_pdf.svg?raw';
+import text from '@material-symbols/svg-400/rounded/description.svg?raw';
 import './icons.css';
 
 const svgs = {
@@ -74,6 +78,7 @@ const svgs = {
   history, help, menu, power, tile, free, search, sync, compare, zoomIn, zoomOut, keyboard, record, stopRecord, article, table, copy,
   arrowBack, arrowForward, toc, textDecrease, textIncrease, arrowUp, arrowDown, dropDown,
   filter, filterOff, visibility, palette, tune, check, download, upload, camera, region, monitor, fileOpen, fileSave,
+  group, slideshow, pdf, text,
 };
 
 export type IconName = keyof typeof svgs;

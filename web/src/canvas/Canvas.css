@@ -114,6 +114,27 @@
   z-index: 2;
 }
 
+/* 表示倍率(21.2)。中身を包んで拡大・縮小する(タイトルバーは変えない) */
+.window-zoom {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+/* タスクバーのグループのタブ(21.3)と、グループに入っているウィンドウのタブ */
+.chip.group-chip {
+  gap: 6px;
+}
+
+.chip.grouped {
+  opacity: 0.72;
+}
+
+.chip.drop-target {
+  outline: 2px solid var(--md-sys-color-primary);
+}
+
 .window:fullscreen {
   border: none;
   border-radius: 0;

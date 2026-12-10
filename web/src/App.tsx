@@ -15,7 +15,7 @@ import { OpsPanel } from './ui/OpsPanel';
 import type { ToolbarActions } from './ui/Toolbar';
 import { HistoryWindow } from './history/HistoryWindow';
 import type { CompareMode } from './canvas/CompareWindow';
-import { buildSet, isSetFile, layoutOf, parseSet, resolveSet, setFileName, type WindowSet } from './canvas/sets';
+import { buildSet, isSetFile, layoutOf, parseSet, resolveSet, setFileName, withGroups, type WindowSet } from './canvas/sets';
 import { saveBlob } from './canvas/snapshot';
 import { SaveDialog, type SaveTarget, type SaveWhere } from './canvas/SaveDialog';
 import { OpenDialog } from './canvas/OpenDialog';
@@ -199,6 +199,17 @@ export function App() {
 
   // 保存先を選ぶ画面(20.4): キャンバスの画像とウィンドウのセットを、このパソコンかサーバー側に保存する。前回の保存先を覚えておく
   type SaveRequest = { blob: Blob; name: string; title: string; done: (where: string) => string };
+  /** グループを作る(21.3)。タスクバーでは、グループのウィンドウのうち最後のものの次に置く */
+  const onGroup = (members: number[]) => {
+    const id = nextId.current++;
+    setWindows((ws) => {
+      const last = Math.max(...members.map((m) => ws.findIndex((w) => w.id === m)));
+      const next = [...ws];
+      next.splice(last + 1, 0, { id, path: '', media: 'other', group: members });
+      return next;
+    });
+    return id;
+  };
   /** キャンバスの同期再生と配置(操作パネルの設定に出す。21.1) */
   const [canvasView, setCanvasView] = useState({ synced: false, free: false });
   const [saveReq, setSaveReq] = useState<(SaveRequest & { where: SaveWhere; dir: string }) | null>(null);
@@ -257,7 +268,13 @@ export function App() {
       for (const { index } of wins) ids[index] = reuse ? savedIds![index] : nextId.current++;
       if (reuse) nextId.current = Math.max(nextId.current, ...savedIds!.map((id) => id + 1));
       const added = wins.map(({ index, win }) => ({ ...win, id: ids[index]! }));
-      setWindows([...live, ...added]);
+      const items = withGroups(
+        wins.map(({ index }, i) => ({ index, win: added[i]! })),
+        set.groups,
+        ids,
+        () => nextId.current++,
+      );
+      setWindows([...live, ...items]);
       const focus = (set.focused !== null ? ids[set.focused] : undefined) ?? added.at(-1)?.id ?? live.at(-1)?.id ?? null;
       setFocused(focus);
       canvasRun.current?.setLayout(layoutOf(set, ids as number[]));
@@ -284,16 +301,17 @@ export function App() {
   /** w E: 書き出す(保存先を選んでから) */
   const exportSet = useCallback(() => {
     const wins = windowsRef.current.filter((w) => !w.live);
-    if (!wins.length) return setMessage(ja.setEmpty);
+    const count = wins.filter((w) => !w.group).length;
+    if (!count) return setMessage(ja.setEmpty);
     const layout = canvasRun.current?.layout();
     if (!layout) return;
     const set = buildSet(wins, layout, focusedRef.current);
-    const live = windowsRef.current.length - wins.length;
+    const live = windowsRef.current.filter((w) => w.live).length;
     askSave({
       blob: new Blob([JSON.stringify(set, null, 2)], { type: 'application/json' }),
       name: setFileName(),
       title: ja.saveSetTitle,
-      done: (where) => `${ja.setExported(wins.length, live)}\n${where}`,
+      done: (where) => `${ja.setExported(count, live)}\n${where}`,
     });
   }, [askSave]);
   const importFile = useCallback(
@@ -353,7 +371,7 @@ export function App() {
       const wins = windows.filter((w) => !w.live);
       const layout = canvasRun.current?.layout();
       if (!wins.length) localStorage.removeItem(CANVAS_KEY);
-      else if (layout) localStorage.setItem(CANVAS_KEY, JSON.stringify({ set: buildSet(wins, layout, focused), ids: wins.map((w) => w.id) } satisfies SavedCanvas));
+      else if (layout) localStorage.setItem(CANVAS_KEY, JSON.stringify({ set: buildSet(wins, layout, focused), ids: wins.filter((w) => !w.group).map((w) => w.id) } satisfies SavedCanvas));
     } catch {
       // 覚えられない環境(プライベートウィンドウなど)では、自動の復元をしない
     }
@@ -688,11 +706,18 @@ export function App() {
           focused={focused}
           onFocus={setFocused}
           onClose={(ids) => {
-            const rest = windows.filter((w) => !ids.includes(w.id));
+            // 閉じたウィンドウはグループから外し、空になったグループは消す(21.3)
+            const rest = windows
+              .filter((w) => !ids.includes(w.id))
+              .map((w) => (w.group?.some((id) => ids.includes(id)) ? { ...w, group: w.group.filter((id) => !ids.includes(id)) } : w))
+              .filter((w) => !w.group || w.group.length > 0);
             setWindows(rest);
-            if (focused !== null && ids.includes(focused)) setFocused(rest.at(-1)?.id ?? null);
+            if (focused !== null && ids.includes(focused)) setFocused(rest.findLast((w) => !w.group)?.id ?? null);
           }}
           onReorder={(ids) => setWindows((ws) => ids.map((id) => ws.find((w) => w.id === id)!))}
+          onGroup={onGroup}
+          onUngroup={(id) => setWindows((ws) => ws.filter((w) => w.id !== id))}
+          onZoom={(id, zoom) => setWindows((ws) => ws.map((w) => (w.id === id ? { ...w, zoom: zoom === 1 ? undefined : zoom } : w)))}
           onHome={goHome}
           onHistory={() => setHistoryOpen(true)}
           onHelp={() => setHelpOpen(true)}

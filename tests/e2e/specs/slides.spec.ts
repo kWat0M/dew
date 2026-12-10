@@ -1,0 +1,132 @@
+// 21章: ページ送り(H / L)・グループ・表示倍率・スライドモード・スライド用 Markdown・テキストと PDF の表示
+import { cpSync } from 'node:fs';
+import { join } from 'node:path';
+import type { Page } from '@playwright/test';
+import { current, expect, start, test } from '../lib/dew';
+
+test.describe.configure({ timeout: 90_000 });
+
+const win = (page: Page, name: string) => page.locator('section.window').and(page.getByLabel(name, { exact: true }));
+const taskbar = (page: Page) => page.getByTestId('taskbar').getByRole('tab');
+const press = async (page: Page, ...keys: string[]) => {
+  for (const k of keys) await page.keyboard.press(k);
+};
+
+/** Home で選んでまとめて開き、ノーマルモードにする */
+async function openAll(page: Page, names: string[]) {
+  for (const name of names) {
+    await current(page).getByRole('option', { name, exact: true }).click();
+    await page.keyboard.press(' ');
+  }
+  await page.keyboard.press('Enter');
+  await expect(page.locator('section.window')).toHaveCount(names.length);
+  await page.keyboard.press('Escape');
+}
+
+// 21.2: H / L で前後のウィンドウを最大化して出す。最小化していたものは、別のページへ移ると最小化に戻る。端では回り込む
+test('H / L でウィンドウを切り替え、最小化していたものは戻す', async ({ page, dew }) => {
+  cpSync(join(dew.root, 'image.png'), join(dew.root, 'c.png'));
+  await start(page, dew);
+  await openAll(page, ['image.png', 'image.jpg', 'c.png']);
+  const [a, b, c] = [win(page, 'image.png'), win(page, 'image.jpg'), win(page, 'c.png')];
+  // フォーカス中は c(最後)。次は回り込んで a
+  await press(page, 'L');
+  await expect(a).toHaveClass(/maximized/);
+  await press(page, 'L');
+  await expect(b).toHaveClass(/maximized/);
+  await expect(a).not.toHaveClass(/maximized/);
+  await press(page, 'H', 'H');
+  await expect(c).toHaveClass(/maximized/);
+  await press(page, 'f');
+  await expect(c).not.toHaveClass(/maximized/);
+
+  // b を最小化しておくと、出したときだけ出て、次へ移ると最小化に戻る
+  await press(page, 'w', '2', 'm', 'q');
+  await expect(b).toBeHidden();
+  await press(page, 'L', 'L');
+  await expect(b).toBeVisible();
+  await expect(b).toHaveClass(/maximized/);
+  await press(page, 'L');
+  await expect(c).toHaveClass(/maximized/);
+  await expect(b).toBeHidden();
+  await press(page, 'H');
+  await expect(b).toBeVisible();
+  await press(page, 'f');
+  await expect(b).toBeHidden();
+});
+
+// 21.3: グループ。グループに入れたウィンドウは単独のページにならない。1つのウィンドウを2つのグループに入れられる
+test('グループを作ると並べて出し、H / L ではグループごとに送る', async ({ page, dew }) => {
+  cpSync(join(dew.root, 'image.png'), join(dew.root, 'c.png'));
+  await start(page, dew);
+  await openAll(page, ['image.png', 'image.jpg', 'c.png']);
+  const [a, b, c] = [win(page, 'image.png'), win(page, 'image.jpg'), win(page, 'c.png')];
+  // a と c を選んで g
+  await press(page, 'w', '1', ' ', '3', ' ', 'g');
+  await expect(page.getByRole('status')).toContainText('グループ「image.png + c.png」を作りました');
+  await expect(taskbar(page)).toHaveText([/1.*image\.png/, /2.*image\.jpg/, /3.*c\.png/, /image\.png \+ c\.png/]);
+  await expect(a).toBeVisible();
+  await expect(c).toBeVisible();
+  await expect(b).toBeHidden();
+  // ウィンドウ操作モードのまま。ページは b とグループの2つ
+  await press(page, 'q', 'L');
+  await expect(b).toBeVisible();
+  await expect(b).toHaveClass(/maximized/);
+  await press(page, 'L');
+  await expect(b).toBeHidden();
+  await expect(a).toBeVisible();
+  await expect(c).toBeVisible();
+  await press(page, 'L');
+  await expect(b).toHaveClass(/maximized/);
+
+  // a だけのグループも作れる(a は2つのグループに入る)。タスクバーでは a の次に入る
+  await press(page, 'w', '1', 'g');
+  await expect(taskbar(page)).toHaveText([/1.*image\.png/, /image\.png$/, /2.*image\.jpg/, /3.*c\.png/, /image\.png \+ c\.png/]);
+  await expect(a).toBeVisible();
+  await expect(b).toBeHidden();
+  await expect(c).toBeHidden();
+  // > で今のページ(a だけのグループ)を後ろへ
+  await press(page, '>');
+  await expect(taskbar(page)).toHaveText([/1.*image\.png/, /2.*image\.jpg/, /image\.png$/, /3.*c\.png/, /image\.png \+ c\.png/]);
+  // 名前を変える
+  await press(page, 'n');
+  await page.getByRole('textbox', { name: 'グループの名前' }).fill('a だけ');
+  await page.keyboard.press('Enter');
+  await expect(taskbar(page).nth(2)).toHaveText(/a だけ/);
+  // G で解く
+  await press(page, 'G');
+  await expect(taskbar(page)).toHaveCount(4);
+  await press(page, 'q');
+
+  // グループのタブを押すと出し、もう一度押すと元に戻す
+  await page.getByRole('tab', { name: /グループ: image\.png \+ c\.png/ }).click();
+  await expect(b).toBeHidden();
+  await page.getByRole('tab', { name: /グループ: image\.png \+ c\.png/ }).click();
+  await expect(b).toBeVisible();
+
+  // グループはページを読み直しても戻る。グループのウィンドウを閉じると外れ、空になると消える
+  await page.reload();
+  await expect(page.getByRole('tab', { name: /グループ: image\.png \+ c\.png/ })).toBeVisible();
+  await expect(async () => {
+    await page.keyboard.press('Shift');
+    await expect(page.getByTestId('start-overlay')).toBeHidden({ timeout: 500 });
+  }).toPass();
+  await win(page, 'image.png').getByRole('button', { name: '閉じる' }).click();
+  await expect(page.getByRole('tab', { name: /グループ: c\.png/ })).toBeVisible();
+  await win(page, 'c.png').getByRole('button', { name: '閉じる' }).click();
+  await expect(taskbar(page)).toHaveCount(1);
+});
+
+// 21.2: 表示倍率。どのウィンドウにも効き、元に戻せる
+test('ノーマルモードの + / - / = でウィンドウの表示倍率を変える', async ({ page, dew }) => {
+  await start(page, dew);
+  await openAll(page, ['image.png']);
+  const zoomOf = () => win(page, 'image.png').locator('.window-zoom').evaluate((e) => (e as HTMLElement).style.zoom).catch(() => '');
+  await press(page, '+');
+  await expect(page.getByRole('status')).toContainText('表示倍率 110%');
+  await expect.poll(zoomOf).toBe('1.1');
+  await press(page, '-', '-');
+  await expect.poll(zoomOf).toBe('0.91');
+  await press(page, '=');
+  await expect(win(page, 'image.png').locator('.window-zoom')).toHaveCount(0);
+});

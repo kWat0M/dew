@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildSet, layoutOf, parseSet, setFileName } from './sets';
+import { buildSet, layoutOf, parseSet, setFileName, withGroups } from './sets';
 
 const layout = {
   mode: 'free' as const,
@@ -32,6 +32,47 @@ describe('ウィンドウのセット', () => {
     expect(l.rects.get(10)).toEqual({ x: 0.1, y: 0.2, w: 0.5, h: 0.4 });
     expect([...l.minimized]).toEqual([11]);
     expect(l.maximized).toBe(11);
+  });
+
+  it('グループ(21.3)と表示倍率(21.2)が戻る。1つのウィンドウを2つのグループに入れられる', () => {
+    const set = buildSet(
+      [
+        { id: 1, path: '/w/a.png', media: 'image', zoom: 1.5 },
+        { id: 9, path: '', media: 'other', group: [1] },
+        { id: 2, path: '/w/b.png', media: 'image' },
+        { id: 3, path: '/w/c.csv', media: 'csv' },
+        { id: 8, path: '', media: 'other', group: [1, 3], title: '比べる' },
+      ],
+      { mode: 'tile', rects: new Map(), minimized: new Set(), maximized: null },
+      2,
+    );
+    expect(set.windows.map((w) => w.path)).toEqual(['/w/a.png', '/w/b.png', '/w/c.csv']);
+    expect(set.windows[0]!.zoom).toBe(1.5);
+    expect(set.windows[1]!.zoom).toBeUndefined();
+    expect(set.groups).toEqual([
+      { at: 1, members: [0] },
+      { at: 3, members: [0, 2], title: '比べる' },
+    ]);
+    expect(set.focused).toBe(1);
+    const back = parseSet(JSON.stringify(set));
+    expect(back).toEqual(set);
+    // 読み込むとき: 開けなかったウィンドウ(b)はグループから外し、グループはもとの位置に戻す
+    let next = 20;
+    const wins = [
+      { index: 0, win: { id: 10, path: '/w/a.png' } },
+      { index: 2, win: { id: 12, path: '/w/c.csv' } },
+    ];
+    const items = withGroups(wins, back.groups, [10, undefined, 12], () => next++);
+    expect(items).toEqual([
+      { id: 10, path: '/w/a.png' },
+      { id: 20, path: '', media: 'other', group: [10] },
+      { id: 12, path: '/w/c.csv' },
+      { id: 21, path: '', media: 'other', group: [10, 12], title: '比べる' },
+    ]);
+    // 壊れたグループ・範囲外の番号は読み飛ばし、倍率は範囲に収める
+    const odd = parseSet('{"format":"dew-canvas","version":1,"layout":"tile","windows":[{"path":"/a","media":"image","zoom":9}],"groups":[{"at":0,"members":[5]},{"members":[0,0]}]}');
+    expect(odd.windows[0]!.zoom).toBe(3);
+    expect(odd.groups).toEqual([{ at: 1, members: [0] }]);
   });
 
   it('dew のセットでないもの・新しい版のものは理由を付けて断る', () => {
