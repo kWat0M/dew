@@ -79,7 +79,8 @@ export default function PdfView({ path, slide, onOp, onPager }: { path: string; 
   const [keys] = useState(() => new KeySequence(pdfKeys));
 
   useEffect(() => {
-    const task = getDocument({ url: api.mediaUrl(path) });
+    // 日本語などの文字(CMap)・埋め込まれていない標準フォント・JPEG 2000 などの画像の復号に使うファイルは、/pdfjs/ に置いてある(vite.config.ts)
+    const task = getDocument({ url: api.mediaUrl(path), cMapUrl: '/pdfjs/cmaps/', standardFontDataUrl: '/pdfjs/standard_fonts/', wasmUrl: '/pdfjs/wasm/', iccUrl: '/pdfjs/iccs/' });
     let live = true;
     task.promise.then(
       async (pdf) => {
