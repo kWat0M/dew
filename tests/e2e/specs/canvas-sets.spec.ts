@@ -1,5 +1,5 @@
 // 20章: ウィンドウの名前・ウィンドウのセット・画像のコピーと保存(プレゼンの準備に使う)
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Download, Locator, Page } from '@playwright/test';
 import { copyCsv, copyMd, current, expect, start, test } from '../lib/dew';
@@ -13,6 +13,8 @@ const win = (page: Page, name: string) => page.locator('section.window').and(pag
 const taskbar = (page: Page) => page.getByTestId('taskbar').getByRole('tab');
 const nameBox = (page: Page) => page.getByRole('textbox', { name: 'ウィンドウの名前' });
 const saveDialog = (page: Page) => page.getByRole('dialog', { name: /画像を保存|ウィンドウのセットを書き出す/ });
+const openDialog = (page: Page) => page.getByRole('dialog', { name: 'ウィンドウのセットを読み込む' });
+const windowMode = (page: Page) => page.getByTestId('window-mode');
 const shotBar = (page: Page) => page.getByTestId('shot-bar');
 
 /** Home で選んでまとめて開く(c なら比較ウィンドウ) */
@@ -33,7 +35,7 @@ async function startWithChooser(page: Page, dew: Parameters<typeof start>[1]) {
 /** 保存先を選ぶ画面で「このパソコン」を選んで保存し、ダウンロードしたものを返す */
 async function saveLocal(page: Page): Promise<{ download: Download; data: Buffer }> {
   await expect(saveDialog(page)).toBeVisible();
-  await saveDialog(page).getByText('このパソコン').click();
+  await saveDialog(page).getByRole('button', { name: 'このパソコン' }).click();
   const [download] = await Promise.all([page.waitForEvent('download'), saveDialog(page).getByRole('button', { name: '保存', exact: true }).click()]);
   await expect(saveDialog(page)).toBeHidden();
   return { download, data: readFileSync((await download.path())!) };
@@ -135,6 +137,10 @@ test('w n とタイトルバーの名前のダブルクリックで名前を変�
   await nameBox(page).fill('改善後');
   await nameBox(page).press('Enter');
   await expect(win(page, '改善後').getByTestId('window-title')).toContainText('改善後');
+  // 名前を変えたあとも、ウィンドウ操作モードのまま(q で抜ける)
+  await expect(windowMode(page)).toBeVisible();
+  await page.keyboard.press('q');
+  await expect(windowMode(page)).toBeHidden();
   await expect(taskbar(page).nth(1)).toContainText('改善後');
   expect(readFileSync(join(dew.root, 'image.jpg')).length).toBeGreaterThan(0);
 
@@ -163,7 +169,6 @@ test('w n とタイトルバーの名前のダブルクリックで名前を変�
   await nameBox(page).fill('一時的な名前');
   await nameBox(page).press('Enter');
   await expect(win(page, '一時的な名前')).toBeVisible();
-  await page.keyboard.press('w');
   await page.keyboard.press('x');
   await page.keyboard.press('q');
   await expect(windows(page)).toHaveCount(1);
@@ -187,6 +192,7 @@ test('w E で書き出したセットを w O と ドラッグ&ドロップで読
   await page.keyboard.press('n');
   await nameBox(page).fill('元の動画');
   await nameBox(page).press('Enter');
+  await page.keyboard.press('q');
   // 自由配置にして、比較ウィンドウを最小化する
   await page.getByRole('button', { name: 'タイル配置' }).click();
   await page.getByTestId('compare-window').getByRole('button', { name: '最小化' }).click();
@@ -209,14 +215,18 @@ test('w E で書き出したセットを w O と ドラッグ&ドロップで読
   expect(set.windows[1]).toMatchObject({ path: join(dew.root, 'h264_aac.mp4'), media: 'video', title: '元の動画' });
   expect(set.windows[1].rect.w).toBeGreaterThan(0);
 
-  // 全部閉じてから w O で読み込む
-  await page.keyboard.press('w');
+  // 書き出したあともウィンドウ操作モードのまま。全部閉じてから w O で読み込む
+  await expect(windowMode(page)).toBeVisible();
   await page.keyboard.press('X');
   await expect(windows(page)).toHaveCount(0);
   await page.keyboard.press('O');
-  await expect(page.getByTestId('set-input')).toHaveCount(1);
+  await expect(openDialog(page)).toHaveCount(0);
   await page.keyboard.press('w');
-  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.keyboard.press('O')]);
+  await page.keyboard.press('O');
+  // 読み込み元を選ぶ画面: 「ファイルを選ぶ」を選んでいて、Enter で選ぶ画面が開く
+  await expect(openDialog(page).getByRole('button', { name: 'ファイルを選ぶ' })).toBeFocused();
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.keyboard.press('Enter')]);
+  await expect(openDialog(page)).toBeHidden();
   await chooser.setFiles(await download.path());
   await expect(snackbar(page)).toContainText('ウィンドウ 2 個のセットを読み込みました');
   await expect(taskbar(page)).toHaveText([/1.*image\.png.*image\.jpg/, /2.*元の動画/]);
@@ -241,8 +251,8 @@ test('w E で書き出したセットを w O と ドラッグ&ドロップで読
   await expect(snackbar(page)).toContainText('dew のウィンドウのセットではありません');
 });
 
-// 20.4: サーバに保存する。同じ名前があれば _1 を付ける。操作パネルのボタンでも書き出せる
-test('セットと画像をサーバのディレクトリに保存し、同じ名前なら _1 を付ける', async ({ page, dew }) => {
+// 20.4: サーバー側に保存する。同じ名前があれば _1 を付ける。操作パネルのボタンでも書き出せる
+test('セットと画像をサーバー側のディレクトリに保存し、同じ名前なら _1 を付ける', async ({ page, dew }) => {
   const out = join(dew.root, 'out');
   mkdirSync(out);
   await start(page, dew);
@@ -254,27 +264,30 @@ test('セットと画像をサーバのディレクトリに保存し、同じ�
   await page.getByRole('button', { name: '設定 / 操作パネル' }).click();
   await page.getByTestId('ops-actions').getByRole('button', { name: 'エクスポート' }).click();
   await expect(saveDialog(page)).toBeVisible();
-  await saveDialog(page).getByText('サーバ', { exact: true }).click();
+  await saveDialog(page).getByRole('button', { name: 'サーバー側' }).click();
   await saveDialog(page).getByLabel('保存先のディレクトリ').fill(out);
   await saveDialog(page).getByLabel('ファイル名').fill('slides.json');
   await saveDialog(page).getByLabel('ファイル名').press('Enter');
   await expect(saveDialog(page)).toBeHidden();
-  await expect(snackbar(page)).toContainText(`サーバの ${join(out, 'slides.json')} に保存しました`);
+  await expect(snackbar(page)).toContainText(`サーバー側の ${join(out, 'slides.json')} に保存しました`);
   expect(JSON.parse(readFileSync(join(out, 'slides.json'), 'utf8')).format).toBe('dew-canvas');
   await page.getByRole('button', { name: '設定 / 操作パネル' }).click();
   await expect(page.getByTestId('ops-panel')).toBeHidden();
 
-  // 次は前回の保存先(サーバ・同じディレクトリ)から始まる。同じ名前なら _1
+  // 次は前回の保存先(サーバー側・同じディレクトリ)から始まる。同じ名前なら _1
   await page.keyboard.press('w');
   await page.keyboard.press('E');
   await expect(saveDialog(page).getByLabel('保存先のディレクトリ')).toHaveValue(out);
   await saveDialog(page).getByLabel('ファイル名').fill('slides.json');
   await saveDialog(page).getByRole('button', { name: '保存', exact: true }).click();
-  await expect(snackbar(page)).toContainText(`サーバの ${join(out, 'slides_1.json')} に保存しました`);
+  await expect(snackbar(page)).toContainText(`サーバー側の ${join(out, 'slides_1.json')} に保存しました`);
   expect(existsSync(join(out, 'slides_1.json'))).toBe(true);
 
   // 画像も同じ画面で保存する。ないディレクトリなら画面に出して開いたまま
+  // (スクリーンショットモードは、バーで「ウィンドウ全体」を選んで Enter、フォーカス中のウィンドウで Enter)
+  await page.keyboard.press('q');
   await page.keyboard.press('p');
+  await page.keyboard.press('Enter');
   await page.keyboard.press('Enter');
   await expect(saveDialog(page)).toBeVisible();
   await expect(saveDialog(page).getByLabel('ファイル名')).toHaveValue(/^image-\d{8}-\d{6}\.png$/);
@@ -284,10 +297,71 @@ test('セットと画像をサーバのディレクトリに保存し、同じ�
   await expect(saveDialog(page).getByRole('alert')).toBeVisible();
   await saveDialog(page).getByLabel('保存先のディレクトリ').fill(out);
   await saveDialog(page).getByLabel('ファイル名').press('Enter');
-  await expect(snackbar(page)).toContainText(`サーバの ${join(out, 'shot.png')} に保存しました`);
+  await expect(snackbar(page)).toContainText(`サーバー側の ${join(out, 'shot.png')} に保存しました`);
   const png = readFileSync(join(out, 'shot.png'));
   const natural = await win(page, 'image.png').locator('img').evaluate((i: HTMLImageElement) => ({ w: i.naturalWidth, h: i.naturalHeight }));
   expect(pngSize(png)).toEqual(natural);
+});
+
+// 20.4: 保存先・読み込み元の画面は、欄を hjkl で選んで Enter(CSV の小さな画面と同じ)。サーバー側のセットも読み込める
+test('保存先・読み込み元の画面を hjkl で操作し、サーバー側のセットを読み込む', async ({ page, dew }) => {
+  const out = join(dew.root, 'out');
+  mkdirSync(out);
+  writeFileSync(join(out, 'other.json'), '{"windows":[]}');
+  await start(page, dew);
+  await openTogether(page, ['image.png']);
+  await page.keyboard.press('Escape');
+
+  // 開いたときは「保存」を選んでいる。k で上の「サーバー側」へ移り、Enter で選ぶ
+  await page.keyboard.press('w');
+  await page.keyboard.press('E');
+  const save = saveDialog(page);
+  await expect(save.getByRole('button', { name: '保存', exact: true })).toBeFocused();
+  await page.keyboard.press('k');
+  await expect(save.getByRole('button', { name: 'サーバー側' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(save.getByRole('button', { name: 'サーバー側' })).toHaveAttribute('aria-pressed', 'true');
+  // j で欄へ。Enter で打てるようになり、Esc で欄に戻る(画面は閉じない)
+  await page.keyboard.press('j');
+  await page.keyboard.press('Enter');
+  const dirBox = save.getByRole('textbox', { name: '保存先のディレクトリ' });
+  await expect(dirBox).toBeFocused();
+  await dirBox.fill(out);
+  await page.keyboard.press('Escape');
+  await expect(save).toBeVisible();
+  await page.keyboard.press('j');
+  await page.keyboard.press('Enter');
+  await save.getByRole('textbox', { name: 'ファイル名' }).fill('keys.json');
+  await page.keyboard.press('Enter');
+  await expect(snackbar(page)).toContainText(`サーバー側の ${join(out, 'keys.json')} に保存しました`);
+  await expect(windowMode(page)).toBeVisible();
+
+  // 全部閉じてから読み込む。サーバー側を選ぶと、前回の保存先の JSON が並び、新しいものを選んでいる
+  await page.keyboard.press('X');
+  await expect(windows(page)).toHaveCount(0);
+  await page.keyboard.press('w');
+  await page.keyboard.press('O');
+  const open = openDialog(page);
+  await expect(open.getByRole('button', { name: 'ファイルを選ぶ' })).toBeFocused();
+  await page.keyboard.press('k');
+  await expect(open.getByRole('button', { name: 'サーバー側' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(open.getByRole('button', { name: /keys\.json/ })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(open).toBeHidden();
+  await expect(snackbar(page)).toContainText('ウィンドウ 1 個のセットを読み込みました');
+  await expect(win(page, 'image.png')).toBeVisible();
+  await expect(windowMode(page)).toBeVisible();
+
+  // 次はサーバー側の同じディレクトリから。マウスで上のディレクトリへ移って戻れる。dew のセットでなければ画面に出す
+  await page.keyboard.press('O');
+  await expect(open.getByRole('button', { name: /keys\.json/ })).toBeFocused();
+  await open.getByRole('button', { name: '上のディレクトリ' }).click();
+  await open.getByRole('button', { name: 'out', exact: true }).click();
+  await open.getByRole('button', { name: /other\.json/ }).click();
+  await expect(open.getByRole('alert')).toContainText('dew のウィンドウのセットではありません');
+  await page.keyboard.press('Escape');
+  await expect(open).toBeHidden();
 });
 
 // 20.2: ページを読み直しても、直前のキャンバスが戻る
@@ -383,6 +457,50 @@ test('p のスクリーンショットモードで、表示範囲・ウィンド
   await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
   await expect(shotBar(page)).toBeHidden();
   await expect(snackbar(page)).toContainText('「image.jpg」を画像としてコピーしました');
+});
+
+// 20.3: スクリーンショットモードは、まず画面を暗くして上部のバーを h/l と Enter で操作する。撮る範囲を決めてから撮るものを hjkl で選ぶ
+test('スクリーンショットモードは、バーを h/l で選んで Enter、範囲を決めてからウィンドウを選ぶ', async ({ page, dew, context, browserName }) => {
+  if (browserName === 'chromium') await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await start(page, dew);
+  await openTogether(page, ['image.png', 'image.jpg']);
+  await page.keyboard.press('Escape');
+  await loaded(page, 2);
+  await page.keyboard.press('p');
+  const bar = shotBar(page);
+  const at = bar.locator('.kbd');
+  // 入ったときは「ウィンドウ全体」を選んでいて、撮るものはまだ示さない(画面全体が暗い)
+  await expect(at).toHaveText('ウィンドウ全体');
+  await expect(page.getByTestId('shot-hole')).toHaveCount(0);
+  await page.keyboard.press('h');
+  await page.keyboard.press('h');
+  await expect(at).toHaveText('コピー');
+  await page.keyboard.press('Enter');
+  await expect(bar.getByRole('button', { name: 'コピー' })).toHaveAttribute('aria-pressed', 'true');
+  for (const k of ['l', 'l', 'l']) await page.keyboard.press(k);
+  await expect(at).toHaveText('表示範囲');
+  // Enter で範囲を決めると、撮るもの(フォーカス中のウィンドウ)を示す。Esc でバーに戻る
+  await page.keyboard.press('Enter');
+  await expect(bar.getByRole('button', { name: '表示範囲' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(at).toHaveCount(0);
+  await expect(page.getByTestId('shot-hole')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(at).toHaveText('表示範囲');
+  await expect(page.getByTestId('shot-hole')).toHaveCount(0);
+  // もう一度入って、h で左のウィンドウを選び、Enter で撮る
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('h');
+  const hole = page.getByTestId('shot-hole');
+  const left = (await win(page, 'image.png').boundingBox())!;
+  await expect.poll(async () => Math.round((await hole.boundingBox())!.x)).toBe(Math.round(left.x));
+  await page.keyboard.press('Enter');
+  await expect(bar).toBeHidden();
+  await expect(snackbar(page)).toContainText('「image.png」を画像としてコピーしました');
+  // バーで Esc を押すと抜ける
+  await page.keyboard.press('p');
+  await expect(bar).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(bar).toBeHidden();
 });
 
 // 20.3: y とタイトルバーのボタンで、ウィンドウ全体をコピーする。操作モードでは効かない。CSV は T で表としても

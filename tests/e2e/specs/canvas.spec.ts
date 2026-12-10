@@ -1,6 +1,8 @@
 // 操作画面の改訂(2026-10-16): ウィンドウ操作モード、複数選択、最小化・最大化、タスクバー、並べ替え
+import { join } from 'node:path';
 import { type Page } from '@playwright/test';
-import { current, expect, start, test } from '../lib/dew';
+import { copyCsv, current, expect, start, test } from '../lib/dew';
+import { openCsv } from '../lib/csv';
 
 const FILES = ['h264_aac.mp4', 'image.jpg', 'image.png', 'mp4v.mp4'];
 
@@ -157,4 +159,20 @@ test('キャンバスのバーの並び: 全体ミュート・同期・配置・
   const order = ['ミュートを解除', '同期再生', 'タイル配置', '履歴', 'キー一覧', '設定 / 操作パネル', 'サーバを停止'];
   const xs = await Promise.all(order.map(x));
   expect([...xs].sort((a, b) => a - b)).toEqual(xs);
+});
+
+// CSV の見出し・行番号は前に貼り付く(z-index)。ウィンドウの中だけで重なり、最大化した隣のウィンドウの上に残らない
+test('CSV と並べたウィンドウを最大化すると、CSV の見出しと行番号は隠れる', async ({ page, dew }) => {
+  copyCsv(dew, ['wide.csv']);
+  await start(page, dew);
+  const csv = await openCsv(page, dew, 'wide.csv');
+  dew.run([join(dew.root, 'image.png')]);
+  const image = page.locator('section.window').and(page.getByLabel('image.png', { exact: true }));
+  await expect(image).toBeVisible();
+  const head = (await csv.locator('[role="columnheader"]').first().boundingBox())!;
+  const rownum = (await csv.locator('[role="row"][data-row="2"]').locator('.csv-rownum').boundingBox())!;
+  await image.getByRole('button', { name: '最大化' }).click();
+  await expect(image).toHaveClass(/maximized/);
+  const owner = (x: number, y: number) => page.evaluate(([x, y]) => document.elementFromPoint(x!, y!)?.closest('section.window')?.getAttribute('aria-label') ?? null, [x, y]);
+  for (const b of [head, rownum]) expect(await owner(b.x + b.width / 2, b.y + b.height / 2)).toBe('image.png');
 });

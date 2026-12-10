@@ -3,8 +3,7 @@
 // Esc・Ctrl+[ で欄から抜ける。欄の外では Esc・Ctrl+[・q で閉じる
 import { useState, type ReactNode } from 'react';
 import { ja } from '../i18n/ja';
-import { isLeaveKey, leavesInput, readKey } from '../keys';
-import { isTyping } from '../useKeys';
+import { focusFirst, navKeyDown } from '../ui/nav';
 import { Icon } from '../icons';
 import { MenuSelect } from '../ui/MenuSelect';
 import type { CsvColor } from '../protocol/CsvColor';
@@ -23,37 +22,6 @@ const C = ja.csv;
 const COLORS: CsvColor[] = ['primary', 'secondary', 'tertiary', 'error'];
 const MAX_RULES = 4;
 
-/** 画面の中で hjkl・矢印で動かせる欄(data-nav)を、見た目の位置で探す */
-const NAV: Record<string, 'h' | 'j' | 'k' | 'l'> = { h: 'h', j: 'j', k: 'k', l: 'l', ArrowLeft: 'h', ArrowDown: 'j', ArrowUp: 'k', ArrowRight: 'l' };
-
-function navItems(panel: HTMLElement) {
-  return [...panel.querySelectorAll<HTMLElement>('[data-nav]')].filter((el) => el.getClientRects().length > 0).map((el) => ({ el, r: el.getBoundingClientRect() }));
-}
-
-/** from から dir の方向の欄へ。h / l は同じ行の隣、j / k は上下の一番近い行で、横の位置が一番近い欄 */
-function moveFocus(panel: HTMLElement, from: HTMLElement | null, dir: 'h' | 'j' | 'k' | 'l') {
-  const items = navItems(panel);
-  const cur = items.find((i) => i.el === from);
-  if (!cur) return items[0]?.el.focus();
-  const sameRow = (r: DOMRect) => r.top < cur.r.bottom - 4 && r.bottom > cur.r.top + 4;
-  const cx = cur.r.left + cur.r.width / 2;
-  let next: (typeof items)[number] | undefined;
-  if (dir === 'h' || dir === 'l') {
-    next = items
-      .filter((i) => i.el !== cur.el && sameRow(i.r) && (dir === 'l' ? i.r.left >= cur.r.right - 1 : i.r.right <= cur.r.left + 1))
-      .sort((a, b) => (dir === 'l' ? a.r.left - b.r.left : b.r.right - a.r.right))[0];
-  } else {
-    const down = dir === 'j';
-    const others = items.filter((i) => !sameRow(i.r) && (down ? i.r.top >= cur.r.bottom - 4 : i.r.bottom <= cur.r.top + 4));
-    if (!others.length) return;
-    const edge = down ? Math.min(...others.map((i) => i.r.top)) : Math.max(...others.map((i) => i.r.bottom));
-    next = others
-      .filter((i) => (down ? i.r.top < edge + 8 : i.r.bottom > edge - 8))
-      .sort((a, b) => Math.abs(a.r.left + a.r.width / 2 - cx) - Math.abs(b.r.left + b.r.width / 2 - cx))[0];
-  }
-  next?.el.focus();
-}
-
 /**
  * 重ねて出す小さな画面。欄は hjkl・矢印で選び、Enter で入る(文字の欄なら打てるように、選択欄なら一覧を開く)。
  * 文字の欄からは Esc・Ctrl+[ で抜けるだけ。欄の外では Esc・Ctrl+[・q で画面を閉じる。
@@ -67,53 +35,9 @@ function Panel({ title, onClose, children, wide, start = 'nav' }: { title: strin
       aria-label={title}
       tabIndex={-1}
       ref={(el) => {
-        if (!el || el.contains(document.activeElement)) return;
-        const first = start === 'edit' ? el.querySelector<HTMLElement>('input[type="text"]') : el.querySelector<HTMLElement>('[data-nav]');
-        (first ?? el).focus();
+        if (el) focusFirst(el, start);
       }}
-      onKeyDown={(e) => {
-        if (e.nativeEvent.isComposing) return;
-        const panel = e.currentTarget;
-        const t = e.target as HTMLElement;
-        const stop = () => {
-          e.preventDefault();
-          e.stopPropagation();
-        };
-        if (isTyping(t)) {
-          // 文字を打つ欄からは抜けるだけ(画面は閉じない)
-          if (!leavesInput(e.nativeEvent)) return;
-          stop();
-          return (t.closest<HTMLElement>('[data-nav]') ?? panel).focus();
-        }
-        const k = readKey(e.nativeEvent);
-        if (!k) return;
-        const dir = NAV[k.key];
-        if (dir) {
-          stop();
-          return moveFocus(panel, t === panel ? null : t, dir);
-        }
-        if (isLeaveKey(k.key) || (t === panel && k.key === 'Backspace')) {
-          stop();
-          return onClose();
-        }
-        if (k.key !== 'Enter') return;
-        // 文字の欄に入る(カーソルは末尾に)
-        const input = t.matches('[data-nav]') ? t.querySelector<HTMLInputElement>('input[type="text"]') : null;
-        if (input) {
-          stop();
-          input.focus();
-          return input.setSelectionRange(input.value.length, input.value.length);
-        }
-        if (t instanceof HTMLInputElement && t.type === 'checkbox') {
-          stop();
-          return t.click();
-        }
-        if (t === panel) {
-          stop();
-          onClose();
-        }
-        // ボタンはブラウザが Enter で押す
-      }}
+      onKeyDown={(e) => navKeyDown(e, onClose)}
     >
       <div className="csv-panel-title">
         <h3>{title}</h3>

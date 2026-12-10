@@ -1,6 +1,8 @@
 // 選択欄(MD3 の Exposed dropdown menu)。ブラウザ標準の select は hjkl で選べないので自前で作る。
-// 欄で Enter(またはクリック)で一覧を開き、j / k・↑ / ↓ で選んで Enter で決める。Esc・Ctrl+[・q で閉じる(選び直さない)
+// 欄で Enter(またはクリック)で一覧を開き、j / k・↑ / ↓ で選んで Enter で決める。Esc・Ctrl+[・q で閉じる(選び直さない)。
+// 一覧は body に出す(ウィンドウの重なり順の中に閉じ込められて、隣のウィンドウの下に隠れないように)
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Icon } from '../icons';
 import { isLeaveKey, readKey } from '../keys';
 import './MenuSelect.css';
@@ -22,6 +24,7 @@ export function MenuSelect<T extends string | number>({ label, value, options, o
   const [open, setOpen] = useState<React.CSSProperties | null>(null);
   const [active, setActive] = useState(0);
   const box = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLUListElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const current = options.find((o) => o.value === value);
 
@@ -29,7 +32,8 @@ export function MenuSelect<T extends string | number>({ label, value, options, o
   useEffect(() => {
     if (!open) return;
     const f = (e: PointerEvent) => {
-      if (!box.current?.contains(e.target as Node)) setOpen(null);
+      const t = e.target as Node;
+      if (!box.current?.contains(t) && !list.current?.contains(t)) setOpen(null);
     };
     window.addEventListener('pointerdown', f, { capture: true });
     return () => window.removeEventListener('pointerdown', f, { capture: true });
@@ -85,29 +89,31 @@ export function MenuSelect<T extends string | number>({ label, value, options, o
         <span className="menu-select-value">{current?.label ?? ''}</span>
         <Icon name="dropDown" size={20} />
       </button>
-      {open && (
-        <ul className="menu-select-list" role="listbox" aria-label={label} style={open}>
-          {options.map((o, i) => (
-            <li
-              key={String(o.value)}
-              role="option"
-              aria-selected={o.value === value}
-              data-value={String(o.value)}
-              data-active={i === active}
-              className={`menu-select-item${o.className ? ` ${o.className}` : ''}`}
-              ref={(el) => {
-                if (i === active) el?.scrollIntoView({ block: 'nearest' });
-              }}
-              // 押しても欄からフォーカスを外さない(続けてキーで操作できるように)
-              onPointerDown={(e) => e.preventDefault()}
-              onPointerEnter={() => setActive(i)}
-              onClick={() => pick(i)}
-            >
-              {o.label}
-            </li>
-          ))}
-        </ul>
-      )}
+      {open &&
+        createPortal(
+          <ul ref={list} className="menu-select-list" role="listbox" aria-label={label} style={open}>
+            {options.map((o, i) => (
+              <li
+                key={String(o.value)}
+                role="option"
+                aria-selected={o.value === value}
+                data-value={String(o.value)}
+                data-active={i === active}
+                className={`menu-select-item${o.className ? ` ${o.className}` : ''}`}
+                ref={(el) => {
+                  if (i === active) el?.scrollIntoView({ block: 'nearest' });
+                }}
+                // 押しても欄からフォーカスを外さない(続けてキーで操作できるように)
+                onPointerDown={(e) => e.preventDefault()}
+                onPointerEnter={() => setActive(i)}
+                onClick={() => pick(i)}
+              >
+                {o.label}
+              </li>
+            ))}
+          </ul>,
+          document.body,
+        )}
     </div>
   );
 }

@@ -121,6 +121,12 @@
   cursor: default;
 }
 
+/* キーで選んでいる項目(MD3 のフォーカスの印) */
+.shot-bar .kbd {
+  outline: 2px solid var(--md-sys-color-secondary);
+  outline-offset: -2px;
+}
+
 .shot-guide {
   margin: 0;
   color: var(--md-sys-color-on-surface-variant);
@@ -136,11 +142,13 @@
 }
 
 .save-where {
-  margin: 0;
+  display: flex;
+  border: 1px solid var(--md-sys-color-outline);
+  border-radius: var(--md-sys-shape-corner-full);
+  overflow: hidden;
 }
 
-.save-where label {
-  position: relative;
+.save-where button {
   display: flex;
   flex: 1;
   align-items: center;
@@ -148,13 +156,38 @@
   gap: 4px;
   min-height: 40px;
   padding: 0 8px;
+  border: none;
+  background: transparent;
   color: var(--md-sys-color-on-surface);
+  font: var(--md-sys-typescale-label-large);
   cursor: pointer;
 }
 
-.save-where label.selected {
+.save-where button + button {
+  border-left: 1px solid var(--md-sys-color-outline);
+}
+
+.save-where button:hover {
+  background: color-mix(in srgb, var(--md-sys-color-on-surface) var(--md-sys-state-hover-opacity), transparent);
+}
+
+.save-where button.selected {
   background: var(--md-sys-color-secondary-container);
   color: var(--md-sys-color-on-secondary-container);
+}
+
+/* キーで選んでいる欄(MD3 のフォーカスの印。CSV の小さな画面と同じ) */
+.nav-dialog [data-nav]:focus {
+  outline: 2px solid var(--md-sys-color-secondary);
+  outline-offset: 2px;
+}
+
+.save-where button:focus {
+  outline-offset: -3px;
+}
+
+.nav-dialog:focus {
+  outline: none;
 }
 
 .save-field {
@@ -176,6 +209,10 @@
   font: var(--md-sys-typescale-body-large);
 }
 
+.save-field {
+  border-radius: var(--md-sys-shape-corner-extra-small);
+}
+
 .save-field input:focus {
   outline: none;
   border-color: var(--md-sys-color-primary);
@@ -192,6 +229,57 @@
   margin: 0;
   color: var(--md-sys-color-error);
   font: var(--md-sys-typescale-body-medium);
+}
+
+/* サーバー側から読み込む: ディレクトリの中身(上のディレクトリ・ディレクトリ・JSON) */
+.open-list {
+  display: flex;
+  flex-direction: column;
+  max-height: 280px;
+  margin: 0;
+  padding: 4px;
+  overflow: auto;
+  list-style: none;
+  border: 1px solid var(--md-sys-color-outline-variant);
+  border-radius: var(--md-sys-shape-corner-small);
+}
+
+.open-list button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 36px;
+  padding: 0 8px;
+  border: none;
+  border-radius: var(--md-sys-shape-corner-extra-small);
+  background: transparent;
+  color: var(--md-sys-color-on-surface);
+  font: var(--md-sys-typescale-body-medium);
+  text-align: left;
+  cursor: pointer;
+}
+
+.open-list button:hover {
+  background: color-mix(in srgb, var(--md-sys-color-on-surface) var(--md-sys-state-hover-opacity), transparent);
+}
+
+.nav-dialog .open-list button:focus {
+  outline-offset: -2px;
+}
+
+.open-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.open-time {
+  flex: none;
+  color: var(--md-sys-color-on-surface-variant);
+  font: var(--md-sys-typescale-body-small);
 }
 
 /* 保存のボタン(取り消せない操作の赤ではなく、主の色) */

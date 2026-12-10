@@ -25,7 +25,7 @@ import type { HintMode, OpWindow } from './op';
 import type { CanvasLayout } from './sets';
 import { captureCanvas, captureDomWhole, captureMediaWhole, captureWindow, copyPng, pngName, toBlob } from './snapshot';
 import type { CsvShot, ShotRange } from '../csv/tableShot';
-import { ShotBar, type ShotScope } from './ShotBar';
+import { barItems, ShotBar, type BarItem, type ShotScope } from './ShotBar';
 import './Canvas.css';
 
 /**
@@ -367,6 +367,11 @@ export function Canvas(p: Props) {
   };
   /** スクリーンショットモード(20.3)。scope は撮る範囲、save は保存(でなければコピー) */
   const [shot, setShot] = useState<{ scope: ShotScope; save: boolean } | null>(null);
+  /**
+   * キーで選んでいる上部のバーの項目。入ったときはバーを選んでいて(h/l で選んで Enter)、撮る範囲を決めると null になり、
+   * 撮るもの(ウィンドウ・CSV の範囲)を hjkl で選ぶ。Esc でバーに戻る
+   */
+  const [barAt, setBarAt] = useState<BarItem | null>(null);
   /** マウスを載せているウィンドウ(ウィンドウ全体・表示範囲のとき、撮る対象として示す) */
   const [hover, setHover] = useState<number | null>(null);
   /** CSV で選んでいる範囲と、マウスで選んでいる途中か */
@@ -407,7 +412,7 @@ export function Canvas(p: Props) {
   /** ヒントの帯: ノーマルモードは共通のキー、操作モードはフォーカス中のウィンドウの種類と状態で効くキー(4.4) */
   const canvasHints = (): [string, string][] => {
     const H = ja.canvasHints;
-    if (shot) return shot.scope === 'part' ? H.shotPart : H.shot;
+    if (shot) return barAt !== null ? H.shotBar : shot.scope === 'part' ? H.shotPart : H.shot;
     if (!lead) {
       // 状態で変わるキーは、今押したら何が起きるかを出す
       const focusedWin = ws.find((w) => w.id === p.focused);
@@ -736,16 +741,10 @@ export function Canvas(p: Props) {
         return (apis.current.get(focusedLive.id) as LiveApi | null | undefined)?.fitApp?.();
       }
       case 'exit': return setWindowMode(false);
-      case 'rename': {
-        setWindowMode(false);
-        return focusedWin ? startRename(focusedWin.id) : p.onMessage(ja.snapNoWindow);
-      }
-      case 'exportSet':
-        setWindowMode(false);
-        return p.onExportSet();
-      case 'importSet':
-        setWindowMode(false);
-        return p.onImportSet();
+      // 名前・セットの書き出しと読み込みのあとも、ウィンドウ操作モードのまま(q で抜けるまで続けて操作できるように)
+      case 'rename': return focusedWin ? startRename(focusedWin.id) : p.onMessage(ja.snapNoWindow);
+      case 'exportSet': return p.onExportSet();
+      case 'importSet': return p.onImportSet();
     }
   };
 
@@ -830,13 +829,23 @@ export function Canvas(p: Props) {
     setHover(null);
     setPart(null);
     const prefs = loadShot();
-    // 前回の「範囲を選ぶ」は、フォーカス中のウィンドウが CSV のときだけ引き継ぐ(フォーカスを動かさない)
-    const csv = focusedWin && isCsv(focusedWin) && csvShots.current.has(focusedWin.id) ? focusedWin.id : null;
-    if (prefs.scope === 'part' && csv !== null) return beginPart(prefs, csv);
-    setShot(prefs.scope === 'part' ? { ...prefs, scope: 'whole' } : prefs);
+    // 前回の「範囲を選ぶ」は、フォーカス中のウィンドウが CSV のときだけ引き継ぐ。まずは画面を暗くして、上部のバーを選ぶ
+    const csv = focusedWin && isCsv(focusedWin) && csvShots.current.has(focusedWin.id);
+    const next = prefs.scope === 'part' && !csv ? { ...prefs, scope: 'whole' as const } : prefs;
+    setShot(next);
+    setBarAt(next.scope);
   };
   const endShot = () => {
     setShot(null);
+    setBarAt(null);
+    setPart(null);
+    setHover(null);
+    setDragging(false);
+  };
+  /** 撮るものを選んでいるところから、上部のバーに戻る */
+  const backToBar = () => {
+    if (!shot) return;
+    setBarAt(shot.scope);
     setPart(null);
     setHover(null);
     setDragging(false);
@@ -854,24 +863,36 @@ export function Canvas(p: Props) {
     const list = shown.filter((w) => isCsv(w) && csvShots.current.has(w.id));
     return list.find((w) => w.id === p.focused)?.id ?? list[0]?.id ?? null;
   };
-  /** CSV の範囲を、選択中のセル1つから始める */
+  /** CSV の範囲を、選択中のセル1つから始める。CSV でなければ始めない */
   const beginPart = (cur: { scope: ShotScope; save: boolean }, id: number | null) => {
     const api = id === null ? undefined : csvShots.current.get(id);
     if (id === null || !api) {
       p.onMessage(ja.shotNeedCsv);
-      return changeShot({ ...cur, scope: 'whole' });
+      return false;
     }
     if (id !== p.focused) p.onFocus(id);
     const c = api.current();
     setPart({ win: id, a: c, b: c });
     changeShot({ ...cur, scope: 'part' });
+    setBarAt(null);
+    return true;
   };
+  /** 撮る範囲を決める。キャンバス全体はすぐ撮り、ほかは撮るものを選ぶところへ */
   const setScope = (scope: ShotScope) => {
     if (!shot) return;
     if (scope === 'canvas') return take({ ...shot, scope });
-    if (scope === 'part') return beginPart(shot, focusedCsv());
+    if (scope === 'part') return void beginPart(shot, focusedCsv());
     setPart(null);
     changeShot({ ...shot, scope });
+    setBarAt(null);
+  };
+  const partEnabled = shown.some((w) => isCsv(w));
+  /** 上部のバーの項目を押す(Enter・クリック) */
+  const pressBar = (item: BarItem) => {
+    if (!shot) return;
+    if (item === 'save' || item === 'copy') return changeShot({ ...shot, save: item === 'save' });
+    if (item === 'close') return endShot();
+    setScope(item);
   };
   /** 範囲の列と行(選んだ2つの角から) */
   const rangeOf = (r: PartRange): ShotRange | null => {
@@ -918,18 +939,28 @@ export function Canvas(p: Props) {
   const shotKey = (key: string) => {
     if (!shot) return;
     const a = shotKeys[key];
-    if (a === 'exit') return endShot();
+    // Esc・q: 撮るものを選んでいるときはバーに戻り、バーではモードを抜ける
+    if (a === 'exit') return barAt === null ? backToBar() : endShot();
     if (a === 'toggle') return changeShot({ ...shot, save: !shot.save });
     // キーで撮るときは、マウスを載せているものではなくフォーカス中のウィンドウ
-    if (a === 'take') return take(shot, p.focused);
+    if (a === 'take') return barAt !== null ? pressBar(barAt) : take(shot, p.focused);
     if (a) return setScope(a);
-    // 1–9: 番号のウィンドウを選ぶ(範囲のときは CSV だけ)
+    // 1–9: 番号のウィンドウを選ぶ(範囲のときは CSV だけ)。バーからは、撮るものを選ぶところへ移る
     if (/^[1-9]$/.test(key)) {
       const w = ws[Number(key) - 1];
       if (!w || minimized.has(w.id)) return;
       setHover(null);
-      if (shot.scope === 'part') return beginPart(shot, isCsv(w) ? w.id : null);
+      if (shot.scope === 'part') return void beginPart(shot, isCsv(w) ? w.id : null);
+      setBarAt(null);
       return p.onFocus(w.id);
+    }
+    // バー: h/l で項目を選ぶ
+    if (barAt !== null) {
+      const d = ({ h: -1, ArrowLeft: -1, l: 1, ArrowRight: 1 } as Record<string, number>)[key];
+      if (!d) return;
+      const items = barItems(partEnabled);
+      const i = items.indexOf(barAt);
+      return setBarAt(items[Math.max(0, Math.min(items.length - 1, (i < 0 ? 0 : i) + d))]!);
     }
     const dir = ({ h: [0, -1], l: [0, 1], k: [-1, 0], j: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1], ArrowUp: [-1, 0], ArrowDown: [1, 0] } as Record<string, [number, number]>)[key];
     const big = ({ H: [0, -10], L: [0, 10], K: [-10, 0], J: [10, 0] } as Record<string, [number, number]>)[key];
@@ -968,7 +999,8 @@ export function Canvas(p: Props) {
     if (!shot) return null;
     if (shot.scope === 'canvas') return area.current?.getBoundingClientRect() ?? null;
     if (shot.scope !== 'part') {
-      const id = hover ?? p.focused;
+      // バーを選んでいる間は、マウスを載せたウィンドウだけ示す(画面全体を暗くしておく)
+      const id = hover ?? (barAt === null ? p.focused : null);
       return id === null || !shown.some((w) => w.id === id) ? null : (sectionOf(id)?.getBoundingClientRect() ?? null);
     }
     const r = part && rangeOf(part);
@@ -1152,6 +1184,7 @@ export function Canvas(p: Props) {
   // 画面を離れたら(Home へ移ったときなど)、スクリーンショットモードを抜ける
   if (shot && !p.visible) {
     setShot(null);
+    setBarAt(null);
     setPart(null);
     setHover(null);
   }
@@ -1489,6 +1522,7 @@ export function Canvas(p: Props) {
             const c = cellAt(e.clientX, e.clientY);
             if (!c) return;
             if (c.win !== p.focused) p.onFocus(c.win);
+            setBarAt(null);
             e.currentTarget.setPointerCapture(e.pointerId);
             setDragging(true);
             setPart({ win: c.win, a: { pos: c.pos, col: c.col }, b: { pos: c.pos, col: c.col } });
@@ -1509,7 +1543,8 @@ export function Canvas(p: Props) {
         <ShotBar
           save={shot.save}
           scope={shot.scope}
-          partEnabled={shown.some((w) => isCsv(w))}
+          at={barAt}
+          partEnabled={partEnabled}
           onSave={(save) => changeShot({ ...shot, save })}
           onScope={setScope}
           onClose={endShot}

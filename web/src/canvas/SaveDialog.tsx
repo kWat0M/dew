@@ -1,5 +1,6 @@
-// 保存先を選ぶ画面(20.4): このパソコン(ブラウザのダウンロード)か、サーバのディレクトリか。
-// キャンバスの画像の保存と、ウィンドウのセットの書き出しで使う。サーバなら保存先のディレクトリとファイル名を入れる
+// 保存先を選ぶ画面(20.4): このパソコン(ブラウザのダウンロード)か、サーバー側のディレクトリか。
+// キャンバスの画像の保存と、ウィンドウのセットの書き出しで使う。サーバー側なら保存先のディレクトリとファイル名を入れる。
+// キーでは、欄を hjkl で選んで Enter(CSV の小さな画面と同じ操作。ui/nav.ts)。開いたときは「保存」を選んでおく
 import { useState } from 'react';
 import { ja } from '../i18n/ja';
 import { Icon } from '../icons';
@@ -11,9 +12,9 @@ export type SaveTarget = { where: 'local' } | { where: 'server'; dir: string; na
 
 type Props = {
   title: string;
-  /** 保存する名前(サーバのときは変えられる) */
+  /** 保存する名前(サーバー側のときは変えられる) */
   name: string;
-  /** 最初に出すサーバのディレクトリ */
+  /** 最初に出すサーバー側のディレクトリ */
   dir: string;
   /** 最初に選んでおく保存先(前回のもの) */
   where: SaveWhere;
@@ -21,6 +22,46 @@ type Props = {
   onSave: (t: SaveTarget) => Promise<string | null>;
   onClose: () => void;
 };
+
+/** 文字の欄。hjkl で選び、Enter で打てるようになる。打っている間の Enter は onEnter(なければ欄に戻る) */
+export function TextField({ label, value, onChange, onEnter }: { label: string; value: string; onChange: (v: string) => void; onEnter?: () => void }) {
+  return (
+    <label className="save-field" data-nav="" tabIndex={0}>
+      <span>{label}</span>
+      <input
+        type="text"
+        tabIndex={-1}
+        aria-label={label}
+        value={value}
+        spellCheck={false}
+        onChange={(e) => onChange(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key !== 'Enter' || e.nativeEvent.isComposing) return;
+          e.preventDefault();
+          e.stopPropagation();
+          if (onEnter) onEnter();
+          else e.currentTarget.closest<HTMLElement>('[data-nav]')?.focus();
+        }}
+      />
+    </label>
+  );
+}
+
+/** このパソコン / サーバー側 の切り替え(どちらもボタン。Enter・クリックで選ぶ) */
+export function WhereToggle({ where, onChange }: { where: SaveWhere; onChange: (w: SaveWhere) => void }) {
+  const option = (v: SaveWhere, label: string, icon: 'download' | 'monitor') => (
+    <button type="button" data-nav="" aria-pressed={where === v} className={where === v ? 'selected' : ''} onClick={() => onChange(v)}>
+      <Icon name={icon} size={18} />
+      {label}
+    </button>
+  );
+  return (
+    <div className="save-where" role="group" aria-label={ja.saveWhere}>
+      {option('local', ja.saveLocal, 'download')}
+      {option('server', ja.saveServer, 'monitor')}
+    </div>
+  );
+}
 
 export function SaveDialog(p: Props) {
   const [where, setWhere] = useState<SaveWhere>(p.where);
@@ -36,58 +77,30 @@ export function SaveDialog(p: Props) {
     setBusy(false);
     if (err) setError(err);
   };
-  const option = (v: SaveWhere, label: string, icon: 'download' | 'monitor') => (
-    <label className={where === v ? 'selected' : ''}>
-      <input type="radio" name="save-where" value={v} checked={where === v} autoFocus={where === v} onChange={() => setWhere(v)} />
-      <Icon name={icon} size={18} />
-      {label}
-    </label>
-  );
   return (
     <Dialog
       title={p.title}
       onClose={p.onClose}
+      nav
       actions={
         <>
-          <button type="button" className="text-button" onClick={p.onClose}>
+          <button type="button" className="text-button" data-nav="" onClick={p.onClose}>
             {ja.cancel}
           </button>
-          <button type="button" className="filled-button primary" disabled={busy} onClick={() => void submit()}>
+          <button type="button" className="filled-button primary" data-nav="" data-autofocus="" disabled={busy} onClick={() => void submit()}>
             {ja.saveDo}
           </button>
         </>
       }
     >
-      <form
-        className="save-form"
-        data-testid="save-dialog"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void submit();
-        }}
-        onKeyDown={(e) => {
-          // 保存先の選択(ラジオボタン)で Enter を押しても保存する
-          if (e.key !== 'Enter' || e.nativeEvent.isComposing || e.target instanceof HTMLButtonElement) return;
-          e.preventDefault();
-          void submit();
-        }}
-      >
-        <div className="segmented save-where" role="radiogroup" aria-label={ja.saveWhere}>
-          {option('local', ja.saveLocal, 'download')}
-          {option('server', ja.saveServer, 'monitor')}
-        </div>
+      <div className="save-form" data-testid="save-dialog">
+        <WhereToggle where={where} onChange={setWhere} />
         {where === 'local' ? (
           <p className="save-note">{ja.saveLocalNote(p.name)}</p>
         ) : (
           <>
-            <label className="save-field">
-              <span>{ja.saveDir}</span>
-              <input type="text" value={dir} spellCheck={false} onChange={(e) => setDir(e.target.value)} />
-            </label>
-            <label className="save-field">
-              <span>{ja.saveName}</span>
-              <input type="text" value={name} spellCheck={false} onChange={(e) => setName(e.target.value)} />
-            </label>
+            <TextField label={ja.saveDir} value={dir} onChange={setDir} onEnter={() => void submit()} />
+            <TextField label={ja.saveName} value={name} onChange={setName} onEnter={() => void submit()} />
             <p className="save-note">{ja.saveServerNote}</p>
           </>
         )}
@@ -96,7 +109,7 @@ export function SaveDialog(p: Props) {
             {error}
           </p>
         )}
-      </form>
+      </div>
     </Dialog>
   );
 }
