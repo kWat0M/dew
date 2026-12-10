@@ -209,6 +209,9 @@ test('marp: true の Markdown をページに分けて描き、h / l で送る',
   // 16:9 で、ウィンドウに収まる
   const box = (await frame.boundingBox())!;
   expect(Math.abs(box.width / box.height - 16 / 9)).toBeLessThan(0.02);
+  // 開いた直後は操作モード。ヒントの帯はスクロールではなくページ送りのキー
+  await expect(page.locator('.canvas-hints')).toContainText('前 / 次のページ');
+  await expect(page.locator('.canvas-hints')).not.toContainText('スクロール');
   // 開いた直後は操作モード。l / j で次へ、h で前へ、g で最初へ。端では止まる
   await page.keyboard.press('l');
   await expect(doc.getByTestId('slide-page')).toHaveText('2 / 3');

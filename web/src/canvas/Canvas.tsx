@@ -347,6 +347,13 @@ export function Canvas(p: Props) {
   const csvRuns = useRef(new Map<number, (a: CsvAction) => void>());
   /** ファイルの中のページ(スライド用 Markdown・PDF。21.4) */
   const pagers = useRef(new Map<number, Pager>());
+  /** ページのあるウィンドウ(ヒントの帯の出し分けに使う) */
+  const [paged, setPaged] = useState<Set<number>>(new Set());
+  const onPager = (id: number, x: Pager | null) => {
+    if (x) pagers.current.set(id, x);
+    else pagers.current.delete(id);
+    setPaged((s) => (s.has(id) === !!x ? s : x ? new Set(s).add(id) : new Set([...s].filter((v) => v !== id))));
+  };
   /** CSV の表全体・範囲を画像にする入口 */
   const csvShots = useRef(new Map<number, CsvShot>());
 
@@ -467,7 +474,7 @@ export function Canvas(p: Props) {
     if (liveInput) return H.input;
     let own: [string, string][];
     switch (kindOf(lead)) {
-      case 'doc': own = H.doc; break;
+      case 'doc': own = paged.has(lead.id) ? H.slideDoc : H.doc; break;
       case 'csv': own = H.csv; break;
       case 'pdf': own = H.pdf; break;
       case 'compare': own = [...H.video, ...H.compare]; break;
@@ -1699,7 +1706,7 @@ export function Canvas(p: Props) {
                 path={w.path}
                 slide={slide !== null}
                 onOp={registerOp}
-                onPager={(x) => (x ? pagers.current.set(w.id, x) : pagers.current.delete(w.id))}
+                onPager={(x) => onPager(w.id, x)}
               />
             );
           if (isDocument(w))
@@ -1723,7 +1730,7 @@ export function Canvas(p: Props) {
                 onOpenFiles={p.onOpenFiles}
                 onOpenDir={p.onOpenDir}
                 onMessage={p.onMessage}
-                onPager={(x) => (x ? pagers.current.set(w.id, x) : pagers.current.delete(w.id))}
+                onPager={(x) => onPager(w.id, x)}
               />
             );
           return w.members ? (
