@@ -3,6 +3,7 @@ import { cpSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
 import { current, expect, start, test } from '../lib/dew';
+import { makePdf } from '../lib/pdf';
 
 test.describe.configure({ timeout: 90_000 });
 
@@ -158,4 +159,34 @@ test('txt・log・json・yaml・.env を開き、JSON は整形して出す', as
   dew.run([t]);
   await current(page).getByRole('option', { name: 'run.log', exact: true }).click();
   await expect(page.getByTestId('text-preview')).toContainText('ERROR boom');
+});
+
+// 21.6: PDF を pdf.js で描く。操作モードの ] で次のページへ、+ で拡大。下部のバーにページ番号
+test('PDF を開いてページを送り、拡大する', async ({ page, dew }) => {
+  writeFileSync(join(dew.root, 'deck.pdf'), makePdf(['First', 'Second', 'Third']));
+  await start(page, dew);
+  await page.keyboard.press('Escape');
+  dew.run([join(dew.root, 'deck.pdf')]);
+  const pdf = page.getByTestId('pdf-window');
+  await expect(pdf.getByTestId('pdf-page')).toHaveText('1 / 3');
+  // 1ページ目の canvas に何か描かれている
+  await expect
+    .poll(() =>
+      pdf.locator('.pdf-page[data-page="1"] canvas').evaluate((c: HTMLCanvasElement) => {
+        const d = c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data;
+        let dark = 0;
+        for (let i = 0; i < d.length; i += 4) if (d[i]! < 100) dark++;
+        return dark;
+      }),
+    )
+    .toBeGreaterThan(100);
+  // 開いた直後は操作モード
+  await page.keyboard.press(']');
+  await expect(pdf.getByTestId('pdf-page')).toHaveText('2 / 3');
+  await page.keyboard.press('G');
+  await expect(pdf.getByTestId('pdf-page')).toHaveText('3 / 3');
+  await page.keyboard.press('+');
+  await expect(pdf.getByRole('button', { name: '幅に合わせる' })).toHaveText('125%');
+  await page.keyboard.press('=');
+  await expect(pdf.getByRole('button', { name: '幅に合わせる' })).toHaveText('100%');
 });

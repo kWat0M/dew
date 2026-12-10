@@ -17,11 +17,12 @@ import { LiveWindow, type LiveApi, type LiveInfo } from './LiveWindow';
 import { Dialog } from '../ui/Dialog';
 import { PlayerWindow, type PlayerApi } from './PlayerWindow';
 import { DocumentWindow, HINT_CHARS, hintLabels, type DocAction } from '../doc/DocumentWindow';
+import { PdfWindow } from '../doc/PdfWindow';
 import { CsvWindow } from '../csv/CsvWindow';
 import type { CsvAction } from '../csv/keys';
 import type { Events } from '../api/events';
 import { SyncGroup } from './sync';
-import type { HintMode, OpWindow } from './op';
+import type { HintMode, OpWindow, Pager } from './op';
 import { ZOOM_MAX, ZOOM_MIN, type CanvasLayout } from './sets';
 import { captureCanvas, captureDomWhole, captureMediaWhole, captureWindow, copyPng, pngName, toBlob } from './snapshot';
 import type { CsvShot, ShotRange } from '../csv/tableShot';
@@ -138,12 +139,13 @@ const normalMap = new KeySequence(normal);
 const opMaps = { video: new KeySequence(playKeys), compare: new KeySequence(compareKeys), image: new KeySequence(imageKeys), live: new KeySequence(liveKeys) };
 
 /** ウィンドウの種類。操作モードのキーと、複数選択から一緒に操作モードに入れるもの(同じ種類だけ)を決める */
-export type WinKind = 'live' | 'doc' | 'csv' | 'compare' | 'image' | 'video';
+export type WinKind = 'live' | 'doc' | 'csv' | 'pdf' | 'compare' | 'image' | 'video';
 export function kindOf(w: Win): WinKind {
   if (w.live) return 'live';
   if (w.members) return 'compare';
   if (w.media === 'markdown' || w.media === 'text') return 'doc';
   if (w.media === 'csv') return 'csv';
+  if (w.media === 'pdf') return 'pdf';
   if (w.media === 'image') return 'image';
   return 'video';
 }
@@ -341,6 +343,8 @@ export function Canvas(p: Props) {
   /** ドキュメントウィンドウの操作の入口(操作パネルから使う) */
   const docRuns = useRef(new Map<number, (a: DocAction) => void>());
   const csvRuns = useRef(new Map<number, (a: CsvAction) => void>());
+  /** ファイルの中のページ(スライド用 Markdown・PDF。21.4) */
+  const pagers = useRef(new Map<number, Pager>());
   /** CSV の表全体・範囲を画像にする入口 */
   const csvShots = useRef(new Map<number, CsvShot>());
 
@@ -463,6 +467,7 @@ export function Canvas(p: Props) {
     switch (kindOf(lead)) {
       case 'doc': own = H.doc; break;
       case 'csv': own = H.csv; break;
+      case 'pdf': own = H.pdf; break;
       case 'compare': own = [...H.video, ...H.compare]; break;
       case 'image': own = H.image; break;
       case 'video': own = H.video; break;
@@ -1318,7 +1323,7 @@ export function Canvas(p: Props) {
       // 操作モード: キーはフォーカス中のウィンドウの種類で決まる。ドキュメントと CSV はウィンドウが受け持つ
       let used = false;
       let failed = 0;
-      if (leadKind === 'doc' || leadKind === 'csv') {
+      if (leadKind === 'doc' || leadKind === 'csv' || leadKind === 'pdf') {
         for (const id of opIds) {
           const ctx = { lead: id === lead.id, fail: () => void failed++ };
           used = (opWins.current.get(id)?.key(k, ctx) ?? false) || used;
@@ -1599,6 +1604,17 @@ export function Canvas(p: Props) {
                 onOp={registerOp}
                 onShare={(m) => share(w.id, m)}
                 onShot={(x) => (x ? csvShots.current.set(w.id, x) : csvShots.current.delete(w.id))}
+              />
+            );
+          if (kindOf(w) === 'pdf')
+            return (
+              <PdfWindow
+                key={w.id}
+                {...frame}
+                path={w.path}
+                slide={false}
+                onOp={registerOp}
+                onPager={(x) => (x ? pagers.current.set(w.id, x) : pagers.current.delete(w.id))}
               />
             );
           if (isDocument(w))
