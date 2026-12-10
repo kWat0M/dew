@@ -156,6 +156,10 @@ pub(crate) fn entry(path: &Path) -> Entry {
 
 /// 拡張子から種別を決める
 pub(crate) fn media_kind(name: &str) -> MediaKind {
+    // 名前が .env のファイル(拡張子がない扱いになる)も設定として開く(21.6)
+    if Path::new(name).file_name().and_then(|n| n.to_str()) == Some(".env") {
+        return MediaKind::Text;
+    }
     let ext = Path::new(name)
         .extension()
         .and_then(|e| e.to_str())
@@ -170,6 +174,10 @@ pub(crate) fn media_kind(name: &str) -> MediaKind {
         "mp3" | "wav" | "flac" | "aac" | "m4a" | "ogg" | "opus" => MediaKind::Audio,
         "md" | "markdown" => MediaKind::Markdown,
         "csv" | "tsv" => MediaKind::Csv,
+        "txt" | "log" | "json" | "yaml" | "yml" | "toml" | "ini" | "conf" | "cfg" | "env" => {
+            MediaKind::Text
+        }
+        "pdf" => MediaKind::Pdf,
         _ => MediaKind::Other,
     }
 }
@@ -275,5 +283,10 @@ mod tests {
         assert_eq!(media_kind("a.flac"), MediaKind::Audio);
         assert_eq!(media_kind("Makefile"), MediaKind::Other);
         assert_eq!(media_kind("README.MD"), MediaKind::Markdown);
+        assert_eq!(media_kind("run.log"), MediaKind::Text);
+        assert_eq!(media_kind("dew-canvas.json"), MediaKind::Text);
+        assert_eq!(media_kind("compose.YML"), MediaKind::Text);
+        assert_eq!(media_kind("/w/.env"), MediaKind::Text);
+        assert_eq!(media_kind("slides.pdf"), MediaKind::Pdf);
     }
 }

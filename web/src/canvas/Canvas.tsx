@@ -142,15 +142,15 @@ export type WinKind = 'live' | 'doc' | 'csv' | 'compare' | 'image' | 'video';
 export function kindOf(w: Win): WinKind {
   if (w.live) return 'live';
   if (w.members) return 'compare';
-  if (w.media === 'markdown') return 'doc';
+  if (w.media === 'markdown' || w.media === 'text') return 'doc';
   if (w.media === 'csv') return 'csv';
   if (w.media === 'image') return 'image';
   return 'video';
 }
 
-/** ドキュメントウィンドウ(Markdown)か(15.1) */
+/** ドキュメントウィンドウ(Markdown・テキスト)か(15.1、21.6) */
 export function isDocument(w: Win): boolean {
-  return !w.live && !w.members && w.media === 'markdown';
+  return !w.live && !w.members && !w.group && (w.media === 'markdown' || w.media === 'text');
 }
 
 /** CSV のドキュメントウィンドウか(15.1、16章) */

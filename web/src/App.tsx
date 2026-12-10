@@ -397,7 +397,7 @@ export function App() {
       api.addHistory(files.map((f) => f.path));
       // 同じ文書がすでにあれば、新しく開かずにそのウィンドウへ(15.2)
       const existing = (f: Omit<Win, 'id'>) =>
-        windowsRef.current.find((w) => (f.media === 'markdown' || f.media === 'csv') && (isDocument(w) || isCsv(w)) && w.path === f.path);
+        windowsRef.current.find((w) => ['markdown', 'csv', 'text', 'pdf'].includes(f.media) && !w.live && !w.members && !w.group && w.path === f.path);
       const fresh = files.filter((f) => !existing(f));
       const added = fresh.map((f) => ({ ...f, id: nextId.current++ }));
       if (added.length) setWindows((ws) => [...ws, ...added]);

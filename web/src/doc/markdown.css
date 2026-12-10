@@ -93,3 +93,14 @@
   background: var(--md-sys-color-surface-container-highest);
   color: var(--md-sys-color-on-surface-variant);
 }
+
+/* テキスト・ログ・JSON・設定(21.6): 1つのコードブロックを、幅いっぱいに折り返して出す */
+.md-body.text-doc {
+  max-width: none;
+}
+
+.md-body.text-doc pre {
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-all;
+}

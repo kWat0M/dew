@@ -83,6 +83,27 @@ function MarkdownPreview({ path, root, mtime }: { path: string; root: string; mt
   );
 }
 
+/** テキスト(21.6)のプレビュー: 先頭の行をそのまま */
+function TextPreview({ path, mtime }: { path: string; mtime: number }) {
+  const [text, setText] = useState<{ path: string; text: string } | null>(null);
+  useEffect(() => {
+    let alive = true;
+    api.text(path).then(
+      (d) => alive && setText({ path, text: d.text.split('\n').slice(0, MARKDOWN_LINES).join('\n') }),
+      () => {},
+    );
+    return () => {
+      alive = false;
+    };
+  }, [path, mtime]);
+  if (text?.path !== path) return <span className="muted">{ja.loading}</span>;
+  return (
+    <pre className="preview-text" data-testid="text-preview">
+      {text.text}
+    </pre>
+  );
+}
+
 /**
  * reload: ディレクトリの中身が変わったら増やす(読み直す)。
  * onPick: ディレクトリの中身の一覧の項目を押した(押せるのは Home だけ。画像・動画・md・csv のプレビューは押せない)
@@ -148,6 +169,8 @@ export function Preview({
           )
         ) : entry.media === 'markdown' ? (
           <MarkdownPreview path={path} root={root} mtime={entry.mtime} />
+        ) : entry.media === 'text' ? (
+          <TextPreview path={path} mtime={entry.mtime} />
         ) : entry.media === 'csv' ? (
           <CsvPreview path={path} mtime={entry.mtime} />
         ) : entry.media === 'image' ? (

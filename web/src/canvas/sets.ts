@@ -48,7 +48,7 @@ export type WindowSet = {
   groups?: SetGroup[];
 };
 
-const MEDIA: MediaKind[] = ['image', 'video', 'audio', 'markdown', 'csv', 'other'];
+const MEDIA: MediaKind[] = ['image', 'video', 'audio', 'markdown', 'csv', 'text', 'pdf', 'other'];
 const MODES: CompareMode[] = ['side', 'slider', 'diff'];
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);

@@ -47,6 +47,8 @@ type Props = {
   text: string;
   /** この文書のパス(相対リンク・画像の起点) */
   path: string;
+  /** 本文の要素に足すクラス(テキストの表示など。21.6) */
+  className?: string;
   /** 閲覧範囲の起点(外の画像は出さない) */
   root: string;
   /** 外部の画像を、クリックを待たずに読み込む */
@@ -93,7 +95,7 @@ function ExternalImage({ url, host, alt }: { url: string; host: string; alt: str
   );
 }
 
-function MarkdownViewInner({ text, path, root, externalImages, onLink, onCopyCode }: Props) {
+function MarkdownViewInner({ text, path, root, externalImages, onLink, onCopyCode, className }: Props) {
   const { meta, body } = splitFrontmatter(text);
   const components: Components = {
     a: ({ href, children }) => {
@@ -164,7 +166,7 @@ function MarkdownViewInner({ text, path, root, externalImages, onLink, onCopyCod
           <pre>{meta}</pre>
         </details>
       )}
-      <div className="md-body" data-testid="doc-body">
+      <div className={`md-body${className ? ` ${className}` : ''}`} data-testid="doc-body">
         <Markdown remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins as never} urlTransform={urlTransform} components={components}>
           {body}
         </Markdown>

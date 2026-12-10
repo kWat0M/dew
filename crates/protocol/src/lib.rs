@@ -64,6 +64,10 @@ pub enum MediaKind {
     Markdown,
     /// CSV / TSV(ドキュメントウィンドウで開く。15.1、16章)
     Csv,
+    /// テキスト・ログ・JSON・設定(ドキュメントウィンドウで開く。21.6)
+    Text,
+    /// PDF(21.6)
+    Pdf,
     Other,
 }
 

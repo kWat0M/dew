@@ -312,6 +312,19 @@
   pointer-events: none;
 }
 
+/* テキストのプレビュー(21.6)。等幅で、先頭の行を折り返して出す */
+.preview-text {
+  align-self: stretch;
+  justify-self: stretch;
+  margin: 0;
+  overflow: hidden;
+  color: var(--md-sys-color-on-surface);
+  font: var(--md-sys-typescale-body-small);
+  font-family: var(--md-ref-typeface-mono);
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
 .preview-csv {
   align-self: stretch;
   justify-self: stretch;

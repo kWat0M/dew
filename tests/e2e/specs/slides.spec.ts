@@ -1,5 +1,5 @@
 // 21章: ページ送り(H / L)・グループ・表示倍率・スライドモード・スライド用 Markdown・テキストと PDF の表示
-import { cpSync } from 'node:fs';
+import { cpSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
 import { current, expect, start, test } from '../lib/dew';
@@ -129,4 +129,33 @@ test('ノーマルモードの + / - / = でウィンドウの表示倍率を変
   await expect.poll(zoomOf).toBe('0.91');
   await press(page, '=');
   await expect(win(page, 'image.png').locator('.window-zoom')).toHaveCount(0);
+});
+
+// 21.6: テキスト・ログ・JSON・設定はドキュメントウィンドウで開く。JSON は整形する。Home ではプレビューを出す
+test('txt・log・json・yaml・.env を開き、JSON は整形して出す', async ({ page, dew }) => {
+  const t = join(dew.root, 'text');
+  mkdirSync(t);
+  writeFileSync(join(t, 'notes.txt'), 'メモの1行目\n2行目 ```x```\n');
+  writeFileSync(join(t, 'run.log'), 'INFO start\nERROR boom\n');
+  writeFileSync(join(t, 'data.json'), '{"name":"dew","list":[1,2]}');
+  writeFileSync(join(t, 'conf.yaml'), 'key: value\n');
+  writeFileSync(join(t, '.env'), 'TOKEN=abc\n');
+  await start(page, dew);
+  await page.keyboard.press('Escape');
+  dew.run([join(t, 'data.json')]);
+  const doc = page.getByTestId('document-window');
+  await expect(doc.getByTestId('doc-body')).toContainText('"name": "dew"');
+  // 整形して複数行になり、色分けされる
+  await expect(doc.locator('pre code')).toHaveClass(/language-json/);
+  expect((await doc.locator('pre code').innerText()).split('\n').length).toBeGreaterThan(3);
+  for (const [name, text] of [['notes.txt', '2行目 ```x```'], ['run.log', 'ERROR boom'], ['conf.yaml', 'key: value'], ['.env', 'TOKEN=abc']] as const) {
+    dew.run([join(t, name)]);
+    await expect(page.locator('section.window').and(page.getByLabel(name, { exact: true })).getByTestId('doc-body')).toContainText(text);
+  }
+  // Home のプレビュー: テキストの先頭の行
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Tab');
+  dew.run([t]);
+  await current(page).getByRole('option', { name: 'run.log', exact: true }).click();
+  await expect(page.getByTestId('text-preview')).toContainText('ERROR boom');
 });

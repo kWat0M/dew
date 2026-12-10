@@ -18,6 +18,7 @@ import type { TextEncoding } from '../protocol/TextEncoding';
 import { useStable } from '../useStable';
 import type { HintMode, OpContext, OpWindow } from '../canvas/op';
 import { classifyLink, dirname, type Link } from './links';
+import { isTextPath, textToMarkdown } from './text';
 import './DocumentWindow.css';
 
 const MarkdownView = lazy(() => import('./MarkdownView'));
@@ -205,6 +206,8 @@ export function DocumentWindow({
   const index = Math.min(wanted, visits.length - 1);
   const path = visits[index]!.path;
   const isImage = visits[index]!.image === true;
+  /** テキスト・ログ・JSON・設定(21.6)。コードブロックにして描く */
+  const isText = !isImage && isTextPath(path);
   /** 文書ごとのスクロール位置(ウィンドウ内の番号 → 位置。戻ったときに同じ位置にする) */
   const scrolls = useRef(new Map<number, number>());
   /** リンクで移った直後: 先頭から(# があればその見出しから)出す */
@@ -630,7 +633,7 @@ export function DocumentWindow({
       {...frame}
       testId="document-window"
       name={name}
-      icon={isImage ? 'image' : 'article'}
+      icon={isImage ? 'image' : isText ? 'text' : 'article'}
     >
       <Popover.Root open={toc !== null} onOpenChange={(o) => !o && setToc(null)}>
         <Popover.Anchor asChild>
@@ -658,7 +661,15 @@ export function DocumentWindow({
               </div>
             ) : (
               <Suspense fallback={<div className="doc-message">{ja.loading}</div>}>
-                <MarkdownView text={doc.text} path={path} root={root} externalImages={externalImages} onLink={follow} onCopyCode={copyCode} />
+                <MarkdownView
+                  text={isText ? textToMarkdown(path, doc.text) : doc.text}
+                  path={path}
+                  root={root}
+                  externalImages={externalImages}
+                  onLink={follow}
+                  onCopyCode={copyCode}
+                  className={isText ? 'text-doc' : undefined}
+                />
               </Suspense>
             )}
           </div>
