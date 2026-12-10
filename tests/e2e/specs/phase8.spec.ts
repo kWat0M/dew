@@ -282,7 +282,8 @@ test('ヒントの帯は状態に合わせて変わる', async ({ page, dew }) =
   copyMd(dew);
   await start(page, dew);
   const hints = page.getByTestId('hint-bar');
-  const item = (key: string) => hints.locator('.hint').filter({ has: page.locator('kbd').getByText(key, { exact: true }) });
+  // Home とキャンバスの帯は両方あり、見えている方だけを見る
+  const item = (key: string) => hints.locator('.hint:visible').filter({ has: page.locator('kbd').getByText(key, { exact: true }) });
 
   // Home: 隠しファイル・追従
   await expect(current(page).getByRole('option', { name: 'md', exact: true })).toBeVisible();

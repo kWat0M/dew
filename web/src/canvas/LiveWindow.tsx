@@ -358,7 +358,7 @@ export function LiveWindow({ api: apiRef, live, audioMix, audible, onMessage, on
         </>
       }
     >
-      <div ref={body} className={`window-body ${fit ? 'fit' : 'actual'}`} {...mouse}>
+      <div ref={body} className={`window-body ${fit ? 'fit' : 'actual'}`} data-capture="media" {...mouse}>
         <canvas
           ref={canvas}
           width={live.width}

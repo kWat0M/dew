@@ -89,6 +89,8 @@ type Props = {
   /** 操作パネルから操作を実行するための入口 */
   runRef: Ref<(a: HomeAction) => void>;
   onError: (message: string) => void;
+  /** Home 以外の画面にファイルを落とした(キャンバスならウィンドウのセットとして読み込む) */
+  onDropOutside?: (files: File[]) => void;
 };
 
 /** 開けるファイルか。開けないなら理由 */
@@ -404,15 +406,18 @@ export function Home(p: Props) {
   // ドラッグ&ドロップ: Home の上に置いたファイルを今のディレクトリへ送る。
   // ほかの画面で置いたときも、ブラウザがそのファイルを開いて dew から離れないように止める
   const activeRef = useRef(p.active);
+  const dropOutside = useRef(p.onDropOutside);
   useEffect(() => {
     activeRef.current = p.active;
+    dropOutside.current = p.onDropOutside;
   });
   useEffect(() => {
     let depth = 0;
     const over = (e: DragEvent) => {
       if (!hasFiles(e.dataTransfer)) return;
       e.preventDefault();
-      if (e.dataTransfer) e.dataTransfer.dropEffect = activeRef.current ? 'copy' : 'none';
+      // キャンバスでは、書き出したウィンドウのセットを置ける(20.2)。'none' にするとブラウザが drop を送らない
+      if (e.dataTransfer) e.dataTransfer.dropEffect = activeRef.current || dropOutside.current ? 'copy' : 'none';
     };
     const enter = (e: DragEvent) => {
       if (!hasFiles(e.dataTransfer)) return;
@@ -429,8 +434,9 @@ export function Home(p: Props) {
       e.preventDefault();
       depth = 0;
       setDragging(false);
-      if (!activeRef.current) return onError(ja.uploadOnHome);
       const { files, skipped } = droppedFiles(e.dataTransfer!);
+      // Home 以外(キャンバス)に置いたもの: キャンバスならウィンドウのセットとして読み込む(20.2)
+      if (!activeRef.current) return dropOutside.current ? dropOutside.current(files) : onError(ja.uploadOnHome);
       if (skipped) onError(ja.uploadNoDirs(skipped));
       void uploadRef.current(files);
     };

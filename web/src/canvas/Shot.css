@@ -1,0 +1,313 @@
+/* スクリーンショットモード(20.3)と保存先を選ぶ画面(20.4) */
+
+/* 画面全体を受け持つ層。撮る対象(shot-hole)の外を少し暗くする */
+.shot-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  cursor: crosshair;
+  overflow: hidden;
+}
+
+.shot-dim {
+  position: absolute;
+  inset: 0;
+  background: color-mix(in srgb, var(--md-sys-color-scrim) 32%, transparent);
+  pointer-events: none;
+}
+
+/* 対象の外側を、大きな影で暗くする */
+.shot-hole {
+  position: fixed;
+  box-shadow: 0 0 0 200vmax color-mix(in srgb, var(--md-sys-color-scrim) 32%, transparent);
+  outline: 2px solid var(--md-sys-color-primary);
+  pointer-events: none;
+}
+
+.shot-hole.canvas {
+  outline: none;
+}
+
+.shot-hole.part {
+  background: color-mix(in srgb, var(--md-sys-color-primary) 12%, transparent);
+}
+
+.shot-bar {
+  position: fixed;
+  top: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 81;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  max-width: calc(100vw - 32px);
+  padding: 8px 8px 6px;
+  border-radius: var(--md-sys-shape-corner-large);
+  background: var(--md-sys-color-surface-container-high);
+  color: var(--md-sys-color-on-surface);
+  box-shadow: var(--md-sys-elevation-level3);
+}
+
+.shot-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+/* 保存 / コピーの切り替え(MD3 のセグメントボタン) */
+.shot-toggle {
+  display: flex;
+  flex: none;
+  border: 1px solid var(--md-sys-color-outline);
+  border-radius: var(--md-sys-shape-corner-full);
+  overflow: hidden;
+}
+
+.shot-toggle button,
+.shot-scopes button {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 36px;
+  padding: 0 12px;
+  border: none;
+  background: transparent;
+  color: var(--md-sys-color-on-surface);
+  font: var(--md-sys-typescale-label-large);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.shot-toggle button + button {
+  border-left: 1px solid var(--md-sys-color-outline);
+}
+
+.shot-toggle button.selected {
+  background: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-secondary-container);
+}
+
+.shot-scopes {
+  display: flex;
+  flex: none;
+  gap: 2px;
+}
+
+.shot-scopes button {
+  border-radius: var(--md-sys-shape-corner-full);
+}
+
+.shot-scopes button.selected {
+  background: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-secondary-container);
+}
+
+.shot-toggle button:hover,
+.shot-scopes button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--md-sys-color-on-surface) var(--md-sys-state-hover-opacity), transparent);
+}
+
+.shot-toggle button.selected:hover,
+.shot-scopes button.selected:hover {
+  background: var(--md-sys-color-secondary-container);
+}
+
+.shot-scopes button:disabled {
+  color: color-mix(in srgb, var(--md-sys-color-on-surface) 38%, transparent);
+  cursor: default;
+}
+
+/* バーを操作している間は、バーを枠で囲む。撮るものを選んでいる間は、バーを控えめにする */
+.shot-bar.active {
+  outline: 2px solid var(--md-sys-color-primary);
+}
+
+.shot-bar.picking {
+  opacity: 0.72;
+}
+
+/* キーで選んでいる項目: 太い枠と、MD3 のフォーカスの色の層(選んでいる範囲の色と重なっても見分けられるように) */
+.shot-bar .kbd,
+.shot-bar .kbd:hover {
+  box-shadow: inset 0 0 0 3px var(--md-sys-color-secondary);
+  background-image: linear-gradient(
+    color-mix(in srgb, var(--md-sys-color-on-surface) var(--md-sys-state-focus-opacity), transparent),
+    color-mix(in srgb, var(--md-sys-color-on-surface) var(--md-sys-state-focus-opacity), transparent)
+  );
+}
+
+.shot-guide {
+  margin: 0;
+  color: var(--md-sys-color-on-surface-variant);
+  font: var(--md-sys-typescale-body-small);
+}
+
+/* 保存先を選ぶ画面 */
+.save-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: min(520px, calc(100vw - 80px));
+}
+
+.save-where {
+  display: flex;
+  border: 1px solid var(--md-sys-color-outline);
+  border-radius: var(--md-sys-shape-corner-full);
+  overflow: hidden;
+}
+
+.save-where button {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 40px;
+  padding: 0 8px;
+  border: none;
+  background: transparent;
+  color: var(--md-sys-color-on-surface);
+  font: var(--md-sys-typescale-label-large);
+  cursor: pointer;
+}
+
+.save-where button + button {
+  border-left: 1px solid var(--md-sys-color-outline);
+}
+
+.save-where button:hover {
+  background: color-mix(in srgb, var(--md-sys-color-on-surface) var(--md-sys-state-hover-opacity), transparent);
+}
+
+.save-where button.selected {
+  background: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-secondary-container);
+}
+
+/* キーで選んでいる欄(MD3 のフォーカスの印。CSV の小さな画面と同じ) */
+.nav-dialog [data-nav]:focus {
+  outline: 2px solid var(--md-sys-color-secondary);
+  outline-offset: 2px;
+}
+
+/* 切り替えは外側の枠で切れるので、内側に太い枠とフォーカスの色の層を出す */
+.nav-dialog .save-where button:focus {
+  outline: none;
+  box-shadow: inset 0 0 0 3px var(--md-sys-color-secondary);
+  background-image: linear-gradient(
+    color-mix(in srgb, var(--md-sys-color-on-surface) var(--md-sys-state-focus-opacity), transparent),
+    color-mix(in srgb, var(--md-sys-color-on-surface) var(--md-sys-state-focus-opacity), transparent)
+  );
+}
+
+.nav-dialog:focus {
+  outline: none;
+}
+
+.save-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font: var(--md-sys-typescale-label-medium);
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.save-field input {
+  box-sizing: border-box;
+  height: 40px;
+  padding: 0 12px;
+  border: 1px solid var(--md-sys-color-outline);
+  border-radius: var(--md-sys-shape-corner-extra-small);
+  background: var(--md-sys-color-surface);
+  color: var(--md-sys-color-on-surface);
+  font: var(--md-sys-typescale-body-large);
+}
+
+.save-field {
+  border-radius: var(--md-sys-shape-corner-extra-small);
+}
+
+.save-field input:focus {
+  outline: none;
+  border-color: var(--md-sys-color-primary);
+  box-shadow: inset 0 0 0 1px var(--md-sys-color-primary);
+}
+
+.save-note {
+  margin: 0;
+  color: var(--md-sys-color-on-surface-variant);
+  font: var(--md-sys-typescale-body-small);
+}
+
+.save-error {
+  margin: 0;
+  color: var(--md-sys-color-error);
+  font: var(--md-sys-typescale-body-medium);
+}
+
+/* サーバー側から読み込む: ディレクトリの中身(上のディレクトリ・ディレクトリ・JSON) */
+.open-list {
+  display: flex;
+  flex-direction: column;
+  max-height: 280px;
+  margin: 0;
+  padding: 4px;
+  overflow: auto;
+  list-style: none;
+  border: 1px solid var(--md-sys-color-outline-variant);
+  border-radius: var(--md-sys-shape-corner-small);
+}
+
+.open-list button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 36px;
+  padding: 0 8px;
+  border: none;
+  border-radius: var(--md-sys-shape-corner-extra-small);
+  background: transparent;
+  color: var(--md-sys-color-on-surface);
+  font: var(--md-sys-typescale-body-medium);
+  text-align: left;
+  cursor: pointer;
+}
+
+.open-list button:hover {
+  background: color-mix(in srgb, var(--md-sys-color-on-surface) var(--md-sys-state-hover-opacity), transparent);
+}
+
+.nav-dialog .open-list button:focus {
+  outline-offset: -2px;
+}
+
+.open-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.open-time {
+  flex: none;
+  color: var(--md-sys-color-on-surface-variant);
+  font: var(--md-sys-typescale-body-small);
+}
+
+/* 保存のボタン(取り消せない操作の赤ではなく、主の色) */
+.filled-button.primary {
+  background: var(--md-sys-color-primary);
+  color: var(--md-sys-color-on-primary);
+}
+
+.filled-button.primary:disabled {
+  opacity: 0.38;
+  cursor: default;
+}

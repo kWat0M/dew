@@ -9,11 +9,16 @@ import type { LiveWindow } from './protocol/LiveWindow';
 import { useSettings } from './settings';
 import { Dialog } from './ui/Dialog';
 import { CONFIRM_BYTES, prepare, start as startDownload, type DownloadItem } from './download';
-import { formatSize } from './format';
+import { dirname, formatSize, join } from './format';
 import type { DownloadSize } from './protocol/DownloadSize';
 import { OpsPanel } from './ui/OpsPanel';
 import type { ToolbarActions } from './ui/Toolbar';
 import { HistoryWindow } from './history/HistoryWindow';
+import type { CompareMode } from './canvas/CompareWindow';
+import { buildSet, isSetFile, layoutOf, parseSet, resolveSet, setFileName, type WindowSet } from './canvas/sets';
+import { saveBlob } from './canvas/snapshot';
+import { SaveDialog, type SaveTarget, type SaveWhere } from './canvas/SaveDialog';
+import { OpenDialog } from './canvas/OpenDialog';
 import { docCommands } from './doc/DocumentWindow';
 import { csvCommands } from './csv/keys';
 import { Home, homeCommands, homeQuick, type DirRequest, type HomeAction } from './home/Home';
@@ -31,6 +36,28 @@ const MUTE_LABEL_MS = 5000;
 
 /** 操作したことをサーバへ伝える間隔(dew <ファイル> の送り先を決めるのに使う) */
 const ACTIVE_INTERVAL_MS = 1000;
+
+/** 直前のキャンバス(ページを読み直したときに戻す。20.2)。ブラウザに覚える */
+const CANVAS_KEY = 'dew.canvas';
+/** 保存先を選ぶ画面・読み込む画面で前回選んだもの(20.4) */
+const SAVE_KEY = 'dew.saveTo';
+const OPEN_KEY = 'dew.openFrom';
+type SavedCanvas = { set: WindowSet; ids: number[] };
+function savePrefs(key = SAVE_KEY): { where: SaveWhere; dir: string | null } {
+  try {
+    const v = JSON.parse(localStorage.getItem(key) ?? 'null') as { where?: unknown; dir?: unknown } | null;
+    return { where: v?.where === 'server' ? 'server' : 'local', dir: typeof v?.dir === 'string' && v.dir ? v.dir : null };
+  } catch {
+    return { where: 'local', dir: null };
+  }
+}
+function keepPrefs(key: string, where: SaveWhere, dir: string | null) {
+  try {
+    localStorage.setItem(key, JSON.stringify({ where, dir: where === 'server' ? dir : savePrefs(key).dir }));
+  } catch {
+    // 覚えられなくても保存・読み込みはできている
+  }
+}
 
 export function App() {
   const [events] = useState(() => new Events());
@@ -170,6 +197,166 @@ export function App() {
     return () => document.removeEventListener('visibilitychange', onVisible);
   }, []);
 
+  // 保存先を選ぶ画面(20.4): キャンバスの画像とウィンドウのセットを、このパソコンかサーバー側に保存する。前回の保存先を覚えておく
+  type SaveRequest = { blob: Blob; name: string; title: string; done: (where: string) => string };
+  const [saveReq, setSaveReq] = useState<(SaveRequest & { where: SaveWhere; dir: string }) | null>(null);
+  const saveTo = async (t: SaveTarget): Promise<string | null> => {
+    const req = saveReq;
+    if (!req) return null;
+    let where: string;
+    if (t.where === 'local') {
+      saveBlob(req.blob, req.name);
+      where = ja.savedLocal(req.name);
+    } else {
+      if (!t.dir) return ja.saveNeedDir;
+      if (!t.name) return ja.saveNeedName;
+      try {
+        const r = await api.saveFile(t.dir, t.name, req.blob);
+        where = ja.savedServer(join(t.dir, r.name));
+      } catch (e) {
+        return e instanceof Error ? e.message : String(e);
+      }
+    }
+    keepPrefs(SAVE_KEY, t.where, t.where === 'server' ? t.dir : null);
+    setSaveReq(null);
+    setMessage(req.done(where));
+    return null;
+  };
+  /** 保存先を選ぶ画面を出す。サーバー側のディレクトリは前回のもの、なければ Home で開いているディレクトリ */
+  const askSave = useCallback((req: SaveRequest) => {
+    const prefs = savePrefs();
+    setSaveReq({ ...req, where: prefs.where, dir: prefs.dir ?? homeDir.current ?? startDirRef.current ?? '' });
+  }, []);
+  /** キャンバスで撮った画像を保存する */
+  const onSaveImage = useCallback(
+    (blob: Blob, name: string, note?: string) => askSave({ blob, name, title: ja.saveImageTitle, done: (where) => [where, note].filter(Boolean).join('\n') }),
+    [askSave],
+  );
+
+  // ウィンドウのセット(20.2)。ライブウィンドウは入れず、読み込んでも残す
+  /** 自動の復元を済ませたか(済むまでは、空のキャンバスで覚えている内容を消さない) */
+  const restored = useRef(false);
+  /**
+   * セットのウィンドウを開き直す。今開いているファイルのウィンドウは閉じる。
+   * restore(読み直したときの自動の復元)では、覚えておいた ID をそのまま使う(ブラウザの履歴がウィンドウを指せるように)
+   */
+  const applySet = useCallback(
+    async (set: WindowSet, how: 'import' | 'restore', savedIds?: number[]) => {
+      const { wins, missing } = await resolveSet(set);
+      // 戻している間に別のファイルが開かれたら、戻さない
+      if (how === 'restore' && windowsRef.current.some((w) => !w.live)) return;
+      const live = windowsRef.current.filter((w) => w.live);
+      const reuse =
+        how === 'restore' &&
+        savedIds?.length === set.windows.length &&
+        new Set(savedIds).size === savedIds.length &&
+        !savedIds.some((id) => live.some((w) => w.id === id));
+      const ids: (number | undefined)[] = set.windows.map(() => undefined);
+      for (const { index } of wins) ids[index] = reuse ? savedIds![index] : nextId.current++;
+      if (reuse) nextId.current = Math.max(nextId.current, ...savedIds!.map((id) => id + 1));
+      const added = wins.map(({ index, win }) => ({ ...win, id: ids[index]! }));
+      setWindows([...live, ...added]);
+      const focus = (set.focused !== null ? ids[set.focused] : undefined) ?? added.at(-1)?.id ?? live.at(-1)?.id ?? null;
+      setFocused(focus);
+      canvasRun.current?.setLayout(layoutOf(set, ids as number[]));
+      const done = how === 'restore' ? ja.setRestored(added.length) : ja.setImported(added.length);
+      setMessage([done, ...(missing.length ? [ja.setMissing(missing)] : [])].join('\n'));
+      if (how === 'import') goCanvas(focus);
+    },
+    [goCanvas],
+  );
+  const restoreCanvas = useCallback(async () => {
+    try {
+      const raw = localStorage.getItem(CANVAS_KEY);
+      if (raw) {
+        const saved = JSON.parse(raw) as SavedCanvas;
+        const set = parseSet(JSON.stringify(saved.set));
+        if (set.windows.length) await applySet(set, 'restore', Array.isArray(saved.ids) ? saved.ids : undefined);
+      }
+    } catch {
+      // 覚えた内容が壊れていても、空のキャンバスで始める
+    } finally {
+      restored.current = true;
+    }
+  }, [applySet]);
+  /** w E: 書き出す(保存先を選んでから) */
+  const exportSet = useCallback(() => {
+    const wins = windowsRef.current.filter((w) => !w.live);
+    if (!wins.length) return setMessage(ja.setEmpty);
+    const layout = canvasRun.current?.layout();
+    if (!layout) return;
+    const set = buildSet(wins, layout, focusedRef.current);
+    const live = windowsRef.current.length - wins.length;
+    askSave({
+      blob: new Blob([JSON.stringify(set, null, 2)], { type: 'application/json' }),
+      name: setFileName(),
+      title: ja.saveSetTitle,
+      done: (where) => `${ja.setExported(wins.length, live)}\n${where}`,
+    });
+  }, [askSave]);
+  const importFile = useCallback(
+    async (f: File) => {
+      try {
+        await applySet(parseSet(await f.text()), 'import');
+      } catch (e) {
+        setMessage(ja.setReadFailed(e instanceof Error ? e.message : String(e)));
+      }
+    },
+    [applySet],
+  );
+  /** w O・操作パネル: 読み込む画面(このパソコンかサーバー側か)。サーバー側のディレクトリは前回読み込んだ所、なければ保存先と同じ決め方 */
+  const setInput = useRef<HTMLInputElement>(null);
+  const [openReq, setOpenReq] = useState<{ where: SaveWhere; dir: string } | null>(null);
+  const askOpen = useCallback(() => {
+    const prefs = savePrefs(OPEN_KEY);
+    setOpenReq({ where: prefs.where, dir: prefs.dir ?? savePrefs().dir ?? homeDir.current ?? startDirRef.current ?? '' });
+  }, []);
+  const openLocal = () => {
+    keepPrefs(OPEN_KEY, 'local', null);
+    setOpenReq(null);
+    setInput.current?.click();
+  };
+  const openServer = async (path: string): Promise<string | null> => {
+    let set: WindowSet;
+    try {
+      set = parseSet((await api.text(path)).text);
+    } catch (e) {
+      return ja.setReadFailed(e instanceof Error ? e.message : String(e));
+    }
+    keepPrefs(OPEN_KEY, 'server', dirname(path));
+    setOpenReq(null);
+    await applySet(set, 'import');
+    return null;
+  };
+  /** Home 以外の画面に落としたファイル: キャンバスならセットとして読み込む */
+  const onDropOutside = useCallback(
+    (files: File[]) => {
+      if (screenRef.current !== 'canvas') return setMessage(ja.uploadOnHome);
+      if (files.length !== 1 || !isSetFile(files[0]!)) return setMessage(ja.setDropOne);
+      void importFile(files[0]!);
+    },
+    [importFile],
+  );
+  const onRename = useCallback((id: number, title: string) => setWindows((ws) => ws.map((w) => (w.id === id ? { ...w, title: title || undefined } : w))), []);
+  const onCompareMode = useCallback(
+    (id: number, compareMode: CompareMode) => setWindows((ws) => ws.map((w) => (w.id === id && w.compareMode !== compareMode ? { ...w, compareMode } : w))),
+    [],
+  );
+  // 直前のキャンバスを覚える(ウィンドウ・フォーカス・配置が変わるたび)
+  const [layoutTick, setLayoutTick] = useState(0);
+  const onLayoutChange = useCallback(() => setLayoutTick((t) => t + 1), []);
+  useEffect(() => {
+    if (!restored.current) return;
+    try {
+      const wins = windows.filter((w) => !w.live);
+      const layout = canvasRun.current?.layout();
+      if (!wins.length) localStorage.removeItem(CANVAS_KEY);
+      else if (layout) localStorage.setItem(CANVAS_KEY, JSON.stringify({ set: buildSet(wins, layout, focused), ids: wins.map((w) => w.id) } satisfies SavedCanvas));
+    } catch {
+      // 覚えられない環境(プライベートウィンドウなど)では、自動の復元をしない
+    }
+  }, [windows, focused, layoutTick]);
+
   useEffect(() => {
     events.start();
     api.info().then(
@@ -178,11 +365,12 @@ export function App() {
         startDirRef.current = info.home;
         setRoot(info.root);
         setHomeRequest((r) => r ?? { path: homeDir.current ?? info.home, seq: seq.current++ });
+        void restoreCanvas();
       },
       (e: unknown) => setMessage(String(e)),
     );
     return () => events.close();
-  }, [events]);
+  }, [events, restoreCanvas]);
 
   const open = useCallback(
     (files: Omit<Win, 'id'>[]) => {
@@ -285,11 +473,14 @@ export function App() {
       }
     };
     // マウスで押したボタンやチェックボックスにフォーカスを残さない(Space や Enter で押し直されないように)。
-    // 選択欄(data-keep-focus)は、開いた一覧を続けてキーで選べるように残す。キー(Enter)で押したとき(detail が 0)も残す
+    // 選択欄(data-keep-focus)は、開いた一覧を続けてキーで選べるように残す。キー(Enter)で押したとき(detail が 0)も残す。
+    // hjkl で欄を選ぶ画面(nav-dialog)では、画面そのものに移す(続けて hjkl を押せるように)
     const onClick = (e: MouseEvent) => {
       const t = e.target;
       if (e.detail > 0 && t instanceof HTMLElement && !isTyping(t) && t.closest('button, input') && !t.closest('[data-keep-focus]')) {
-        (document.activeElement as HTMLElement | null)?.blur();
+        const box = t.closest<HTMLElement>('.nav-dialog');
+        if (box?.isConnected) box.focus();
+        else (document.activeElement as HTMLElement | null)?.blur();
       }
     };
     window.addEventListener('click', onClick);
@@ -467,11 +658,12 @@ export function App() {
           onFollow={setFollow}
           runRef={homeRun}
           onError={onError}
+          onDropOutside={onDropOutside}
         />
       </div>
       <div className="screen" hidden={screen !== 'canvas'}>
         <Canvas
-          active={started && screen === 'canvas' && !historyOpen}
+          active={started && screen === 'canvas' && !historyOpen && !saveReq && !openReq}
           visible={screen === 'canvas'}
           windows={windows}
           focused={focused}
@@ -506,6 +698,24 @@ export function App() {
           onOpenDir={openDir}
           onPathChange={onPathChange}
           onVisit={onVisit}
+          onRename={onRename}
+          onCompareMode={onCompareMode}
+          onExportSet={exportSet}
+          onSave={onSaveImage}
+          onImportSet={askOpen}
+          onLayoutChange={onLayoutChange}
+        />
+        <input
+          ref={setInput}
+          type="file"
+          accept=".json,application/json"
+          hidden
+          data-testid="set-input"
+          onChange={(e) => {
+            const f = e.currentTarget.files?.[0];
+            e.currentTarget.value = '';
+            if (f) void importFile(f);
+          }}
         />
       </div>
       {historyOpen && started && <HistoryWindow onOpen={open} onClose={() => setHistoryOpen(false)} onError={onError} />}
@@ -517,9 +727,31 @@ export function App() {
           onSettings={updateSettings}
           quick={quick}
           sections={sections}
+          actions={
+            screen === 'canvas'
+              ? {
+                  title: ja.setSection,
+                  items: [
+                    { label: ja.setImportButton, icon: 'fileOpen', run: askOpen },
+                    { label: ja.setExportButton, icon: 'fileSave', run: exportSet },
+                  ],
+                }
+              : undefined
+          }
           onClose={() => setPanelOpen(false)}
         />
       )}
+      {saveReq && (
+        <SaveDialog
+          title={saveReq.title}
+          name={saveReq.name}
+          where={saveReq.where}
+          dir={saveReq.dir}
+          onSave={saveTo}
+          onClose={() => setSaveReq(null)}
+        />
+      )}
+      {openReq && <OpenDialog where={openReq.where} dir={openReq.dir} onLocal={openLocal} onServer={openServer} onClose={() => setOpenReq(null)} />}
       {helpOpen && (
         <Dialog title={ja.keyHelp} onClose={() => setHelpOpen(false)}>
           {(

@@ -1,0 +1,194 @@
+// ウィンドウのセット(20.2): キャンバスで開いているウィンドウ(ファイル・比較の組み合わせ・付けた名前・並び順・配置)を
+// JSON にして書き出し、読み込んで開き直す。ページを読み直したときの自動の復元にも同じ形を使う。
+// ライブウィンドウはアプリが動いている間だけのものなので入れない
+import { api } from '../api/http';
+import { basename, dirname, join } from '../format';
+import type { MediaKind } from '../protocol/MediaKind';
+import type { Win } from './Canvas';
+import type { CompareMode, Member } from './CompareWindow';
+import type { Rect } from './layout';
+
+export const SET_FORMAT = 'dew-canvas';
+export const SET_VERSION = 1;
+
+/** セットの中の1つのウィンドウ */
+export type SetWindow = {
+  path: string;
+  media: MediaKind;
+  /** 比較ウィンドウのファイル(先頭が基準) */
+  members?: Member[];
+  /** 付けた名前(20.1) */
+  title?: string;
+  /** 比較ウィンドウの表示 */
+  compareMode?: CompareMode;
+  /** 自由配置の位置と大きさ(キャンバスの幅・高さに対する割合) */
+  rect?: Rect;
+  minimized?: boolean;
+};
+
+export type WindowSet = {
+  format: typeof SET_FORMAT;
+  version: number;
+  savedAt: string;
+  layout: 'tile' | 'free';
+  /** 最大化しているウィンドウ・フォーカスしているウィンドウの番号(0 始まり) */
+  maximized: number | null;
+  focused: number | null;
+  windows: SetWindow[];
+};
+
+const MEDIA: MediaKind[] = ['image', 'video', 'audio', 'markdown', 'csv', 'other'];
+const MODES: CompareMode[] = ['side', 'slider', 'diff'];
+
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+const num = (v: unknown) => typeof v === 'number' && Number.isFinite(v);
+
+function readRect(v: unknown): Rect | undefined {
+  if (!isObj(v) || ![v.x, v.y, v.w, v.h].every(num)) return undefined;
+  const r = v as Rect;
+  return r.w > 0 && r.h > 0 ? { x: r.x, y: r.y, w: r.w, h: r.h } : undefined;
+}
+
+function readMember(v: unknown): Member | null {
+  if (!isObj(v) || typeof v.path !== 'string' || !v.path) return null;
+  return { path: v.path, media: MEDIA.includes(v.media as MediaKind) ? (v.media as MediaKind) : 'other' };
+}
+
+function readWindow(v: unknown): SetWindow | null {
+  const head = readMember(v);
+  if (!head || !isObj(v)) return null;
+  const w: SetWindow = { ...head };
+  if (Array.isArray(v.members)) {
+    const members = v.members.map(readMember).filter((m): m is Member => m !== null);
+    if (members.length < 2) return null;
+    w.members = members;
+  }
+  if (typeof v.title === 'string' && v.title.trim()) w.title = v.title.trim();
+  if (MODES.includes(v.compareMode as CompareMode)) w.compareMode = v.compareMode as CompareMode;
+  const rect = readRect(v.rect);
+  if (rect) w.rect = rect;
+  if (v.minimized === true) w.minimized = true;
+  return w;
+}
+
+/** 読み込んだ JSON を確かめてセットにする。形が違えば Error(文言は画面に出す) */
+export function parseSet(text: string): WindowSet {
+  let v: unknown;
+  try {
+    v = JSON.parse(text);
+  } catch {
+    throw new Error('JSON として読めません');
+  }
+  if (!isObj(v) || v.format !== SET_FORMAT) throw new Error('dew のウィンドウのセットではありません');
+  if (!num(v.version) || (v.version as number) > SET_VERSION) throw new Error('新しい版の dew で書き出したセットです。dew を更新してください');
+  if (!Array.isArray(v.windows)) throw new Error('ウィンドウの一覧がありません');
+  const windows = v.windows.map(readWindow).filter((w): w is SetWindow => w !== null);
+  const index = (x: unknown) => (num(x) && Number.isInteger(x) && (x as number) >= 0 && (x as number) < windows.length ? (x as number) : null);
+  return {
+    format: SET_FORMAT,
+    version: SET_VERSION,
+    savedAt: typeof v.savedAt === 'string' ? v.savedAt : '',
+    layout: v.layout === 'free' ? 'free' : 'tile',
+    maximized: index(v.maximized),
+    focused: index(v.focused),
+    windows,
+  };
+}
+
+/** 書き出す名前: dew-canvas-年月日-時分秒.json */
+export function setFileName(now = new Date()): string {
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `dew-canvas-${now.getFullYear()}${p(now.getMonth() + 1)}${p(now.getDate())}-${p(now.getHours())}${p(now.getMinutes())}${p(now.getSeconds())}.json`;
+}
+
+/** セットに入れる側の材料: ウィンドウ(ライブは除いて渡す)とキャンバスの配置 */
+export type CanvasLayout = {
+  mode: 'tile' | 'free';
+  /** 自由配置の位置と大きさ(ウィンドウの ID ごと。キャンバスの大きさに対する割合) */
+  rects: Map<number, Rect>;
+  minimized: Set<number>;
+  maximized: number | null;
+};
+
+export type SetSource = { id: number; path: string; media: MediaKind; members?: Member[]; title?: string; compareMode?: CompareMode };
+
+export function buildSet(wins: SetSource[], layout: CanvasLayout, focused: number | null, now = new Date()): WindowSet {
+  const at = (id: number | null) => {
+    const i = wins.findIndex((w) => w.id === id);
+    return i < 0 ? null : i;
+  };
+  return {
+    format: SET_FORMAT,
+    version: SET_VERSION,
+    savedAt: now.toISOString(),
+    layout: layout.mode,
+    maximized: at(layout.maximized),
+    focused: at(focused),
+    windows: wins.map((w) => ({
+      path: w.path,
+      media: w.media,
+      ...(w.members && { members: w.members.map((m) => ({ path: m.path, media: m.media })) }),
+      ...(w.title && { title: w.title }),
+      ...(w.compareMode && w.compareMode !== 'side' && { compareMode: w.compareMode }),
+      ...(layout.rects.has(w.id) && { rect: layout.rects.get(w.id) }),
+      ...(layout.minimized.has(w.id) && { minimized: true }),
+    })),
+  };
+}
+
+/** セットのウィンドウに ID を振ったときの、キャンバスの配置 */
+export function layoutOf(set: WindowSet, ids: number[]): CanvasLayout {
+  const rects = new Map<number, Rect>();
+  const minimized = new Set<number>();
+  set.windows.forEach((w, i) => {
+    if (ids[i] === undefined) return;
+    if (w.rect) rects.set(ids[i], w.rect);
+    if (w.minimized) minimized.add(ids[i]);
+  });
+  return { mode: set.layout, rects, minimized, maximized: set.maximized === null ? null : (ids[set.maximized] ?? null) };
+}
+
+/** 書き出したセットのファイルか(キャンバスに落としたときに読み込むかを決める) */
+export const isSetFile = (f: File) => /\.json$/i.test(f.name);
+
+/** 開き直すウィンドウ。index はセットの中の番号、missing は見つからなかったファイルの名前 */
+export type Resolved = { wins: { index: number; win: Omit<Win, 'id'> }[]; missing: string[] };
+
+/**
+ * セットのファイルが今もあるかを、ディレクトリごとに一覧を取って確かめる(種類も今の判定にする)。
+ * 見つからないファイルのウィンドウは開かない。比較は、残ったファイルが2つ以上なら残ったもので開く
+ */
+export async function resolveSet(set: WindowSet): Promise<Resolved> {
+  const paths = set.windows.flatMap((w) => [w.path, ...(w.members ?? []).map((m) => m.path)]);
+  const found = new Map<string, MediaKind>();
+  await Promise.all(
+    [...new Set(paths.map(dirname))].map(async (d) => {
+      try {
+        for (const e of (await api.tree(d)).entries) if (e.kind === 'file') found.set(join(d, e.name), e.media);
+      } catch {
+        // 消えたディレクトリ・範囲の外: 中のファイルは見つからない扱い
+      }
+    }),
+  );
+  const missing = new Set<string>();
+  const wins: Resolved['wins'] = [];
+  set.windows.forEach((w, index) => {
+    const media = (p: string) => {
+      const m = found.get(p);
+      if (m === undefined) missing.add(basename(p));
+      return m;
+    };
+    if (w.members) {
+      const members = w.members.flatMap((m) => {
+        const k = media(m.path);
+        return k === undefined ? [] : [{ path: m.path, media: k }];
+      });
+      if (members.length < 2) return;
+      wins.push({ index, win: { path: members[0]!.path, media: members[0]!.media, members, title: w.title, compareMode: w.compareMode } });
+      return;
+    }
+    const k = media(w.path);
+    if (k !== undefined) wins.push({ index, win: { path: w.path, media: k, title: w.title } });
+  });
+  return { wins, missing: [...missing] };
+}

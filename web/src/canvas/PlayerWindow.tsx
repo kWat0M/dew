@@ -186,6 +186,7 @@ export function PlayerWindow({ api: apiRef, ...p }: Props) {
     >
       <div
         className={`window-body ${zoom}`}
+        data-capture="media"
         onPointerDown={() => {
           wasOp.current = p.opMode;
         }}

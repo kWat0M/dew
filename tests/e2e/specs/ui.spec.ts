@@ -111,12 +111,14 @@ test('操作パネルの上部に設定があり、キーで変えてもチェ�
   await expect(follow).not.toBeChecked();
 });
 
-test('キャンバスの操作パネルは設定と拡大・縮小・均等に並べるが上にある', async ({ page, dew }) => {
+test('キャンバスの操作パネルはセットのボタン・設定と拡大・縮小・均等に並べるが上にある', async ({ page, dew }) => {
   await start(page, dew);
   await open(page, 'h264_aac.mp4');
   await openPanel(page);
   const headings = panel(page).getByRole('heading', { level: 3 });
-  await expect(headings.first()).toHaveText('設定');
+  // 一番上はウィンドウのセットのインポート・エクスポート(20.2)、続けて設定
+  await expect(headings.first()).toHaveText('ウィンドウのセット');
+  await expect(headings.nth(1)).toHaveText('設定');
   const quick = panel(page).getByTestId('ops-quick');
   for (const name of ['拡大', '縮小', '均等に並べる']) await expect(quick.getByRole('button', { name: new RegExp(`^${name}`) })).toBeVisible();
   // 速度は再生コントロールの一覧で選べるので、上の段には出さない

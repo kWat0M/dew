@@ -1,14 +1,27 @@
-// キャンバス上のウィンドウの枠: タイトルバー(選択、番号、名前、最小化・最大化・閉じる)、ドラッグ、大きさの変更。
-// 1ファイルのウィンドウと比較ウィンドウで共通
+// キャンバス上のウィンドウの枠: タイトルバー(選択、番号、名前、コピー・最小化・最大化・閉じる)、ドラッグ、大きさの変更。
+// 1ファイルのウィンドウと比較ウィンドウで共通。名前をダブルクリックすると、その場で名前を変えられる(20.1)
 import type { ReactNode, Ref } from 'react';
 import { ja } from '../i18n/ja';
+import { leavesInput } from '../keys';
 import { Icon, type IconName } from '../icons';
 import { useCompact } from '../useCompact';
 import type { Rect } from './layout';
 
 /** キャンバスが渡す、配置と枠の操作 */
 export type FrameProps = {
+  /** ウィンドウの ID(画像にするときに、キャンバスがこのウィンドウを探すのに使う) */
+  winId: number;
   number: number;
+  /** 付けた名前(20.1)。あればファイル名などの代わりに出す */
+  title?: string;
+  /** 名前を変えている間の、入力中の名前(変えていなければ null) */
+  renaming: string | null;
+  onRenameStart: () => void;
+  onRenameChange: (value: string) => void;
+  /** 名前の入力を終えた(commit なら確定、でなければ取り消し) */
+  onRenameEnd: (commit: boolean) => void;
+  /** 中身全体を画像としてコピーする(20.3) */
+  onCopy: () => void;
   rect: Rect;
   focused: boolean;
   /** 操作モード(ウィンドウの中をキーで操作する。5.1)。枠の色を変える */
@@ -71,6 +84,7 @@ export function WindowFrame({ sectionRef, ...p }: Props) {
   };
   const stop = (e: React.SyntheticEvent) => e.stopPropagation();
   const compact = useCompact();
+  const shownName = p.title || p.name;
 
   return (
     <section
@@ -79,10 +93,11 @@ export function WindowFrame({ sectionRef, ...p }: Props) {
       style={{ left: p.rect.x, top: p.rect.y, width: p.rect.w, height: p.rect.h }}
       hidden={p.minimized}
       data-testid={p.testId}
+      data-win={p.winId}
       data-focused={p.focused}
       data-op={p.opMode}
       data-selected={p.selected}
-      aria-label={p.name}
+      aria-label={shownName}
       // タイトルバーを押したらフォーカスだけ、本体を押したら操作モードに入る(5.1)
       onPointerDown={(e) => ((e.target as HTMLElement).closest('.window-title') ? p.onFocus() : p.onActivate())}
     >
@@ -96,8 +111,49 @@ export function WindowFrame({ sectionRef, ...p }: Props) {
         )}
         <span className="window-number">{p.number}</span>
         <Icon name={p.icon} size={18} />
-        <span className="window-name">{p.name}</span>
+        {p.renaming !== null ? (
+          <input
+            className="window-name-input"
+            autoFocus
+            aria-label={ja.renameTitle}
+            placeholder={ja.renameHint}
+            value={p.renaming}
+            spellCheck={false}
+            onFocus={(e) => e.currentTarget.select()}
+            onChange={(e) => p.onRenameChange(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing) return;
+              if (e.key === 'Enter') p.onRenameEnd(true);
+              else if (leavesInput(e.nativeEvent)) p.onRenameEnd(false);
+              else return;
+              e.preventDefault();
+              e.stopPropagation();
+            }}
+            // 外を押したら確定する
+            onBlur={() => p.onRenameEnd(true)}
+            onPointerDown={stop}
+            onDoubleClick={stop}
+          />
+        ) : (
+          <>
+            {/* 名前の文字の上でのダブルクリックは名前の変更、バーのほかの所は最大化 */}
+            <span
+              className="window-name"
+              title={p.title ? `${p.name}(${ja.renameByDoubleClick})` : ja.renameByDoubleClick}
+              onDoubleClick={(e) => {
+                e.stopPropagation();
+                p.onRenameStart();
+              }}
+            >
+              {shownName}
+            </span>
+            <span className="window-title-space" />
+          </>
+        )}
         <span className="title-controls" onPointerDown={stop} onDoubleClick={stop}>
+          <button type="button" className="icon-button small" title={ja.copyWindowKey} aria-label={ja.copyWindow} onClick={p.onCopy}>
+            <Icon name="copy" size={18} />
+          </button>
           {p.titleButtons}
           {!compact && (
             <>

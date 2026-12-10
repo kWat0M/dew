@@ -11,7 +11,7 @@ import { isLeaveKey, KeySequence } from '../keys';
 import { useCompact } from '../useCompact';
 import { useKeys } from '../useKeys';
 import { cascade, neighbor, tile, type Dir, type Rect } from './layout';
-import { CompareWindow, type Member } from './CompareWindow';
+import { CompareWindow, type CompareMode, type Member } from './CompareWindow';
 import { LiveAudioMix, useLiveSound } from './liveAudio';
 import { LiveWindow, type LiveApi, type LiveInfo } from './LiveWindow';
 import { Dialog } from '../ui/Dialog';
@@ -22,13 +22,23 @@ import type { CsvAction } from '../csv/keys';
 import type { Events } from '../api/events';
 import { SyncGroup } from './sync';
 import type { HintMode, OpWindow } from './op';
+import type { CanvasLayout } from './sets';
+import { captureCanvas, captureDomWhole, captureMediaWhole, captureWindow, copyPng, pngName, toBlob } from './snapshot';
+import type { CsvShot, ShotRange } from '../csv/tableShot';
+import { barItems, ShotBar, type BarItem, type ShotScope } from './ShotBar';
 import './Canvas.css';
 
 /**
  * キャンバスのウィンドウ。members があれば比較ウィンドウ、media が markdown ならドキュメントウィンドウ。
- * doc はドキュメントウィンドウで今出している文書が、ウィンドウ内で何番目に移った先か(ブラウザの履歴が決める。4.5)
+ * doc はドキュメントウィンドウで今出している文書が、ウィンドウ内で何番目に移った先か(ブラウザの履歴が決める。4.5)。
+ * title は付けた名前(20.1)、compareMode は比較ウィンドウの表示(ウィンドウのセットに入れる。20.2)
  */
-export type Win = { id: number; path: string; media: MediaKind; members?: Member[]; live?: LiveInfo; doc?: number };
+export type Win = { id: number; path: string; media: MediaKind; members?: Member[]; live?: LiveInfo; doc?: number; title?: string; compareMode?: CompareMode };
+
+/** 名前を付けていないときの名前(ライブはアプリのウィンドウ名、比較はファイル名を並べたもの) */
+export function defaultName(w: Win): string {
+  return w.live ? w.live.title || ja.liveUntitled : w.members ? ja.compareTitle(w.members.map((m) => basename(m.path))) : basename(w.path);
+}
 
 /** 再生のキー(操作モードのウィンドウ、なければ選択中かフォーカス中のウィンドウに効く) */
 type PlayAction =
@@ -45,6 +55,10 @@ export type CanvasRun = {
   doc: (a: DocAction) => void;
   /** フォーカス中の CSV のウィンドウの操作 */
   csv: (a: CsvAction) => void;
+  /** 今の配置(ウィンドウのセットに入れる。自由配置の位置と大きさはキャンバスに対する割合) */
+  layout: () => CanvasLayout;
+  /** セットを読み込んだときに配置を戻す */
+  setLayout: (l: CanvasLayout) => void;
 };
 
 export type NormalAction =
@@ -52,13 +66,15 @@ export type NormalAction =
   | { do: 'focusDir'; dir: Dir } | { do: 'operate' }
   | { do: 'maximize' } | { do: 'minimize' } | { do: 'all' } | { do: 'home' } | { do: 'select' } | { do: 'help' } | { do: 'history' }
   | { do: 'windowMode' } | { do: 'sync' } | { do: 'autoHideBar' } | { do: 'compareMode' } | { do: 'globalMute' } | { do: 'input' } | { do: 'sendText' }
-  | { do: 'record' } | { do: 'live' } | { do: 'escape' };
+  | { do: 'record' } | { do: 'live' } | { do: 'escape' }
+  | { do: 'copyWindow' } | { do: 'shot' };
 
 /** ウィンドウ操作モードのキー */
 export type WindowAction =
   | { do: 'focusN'; n: number } | { do: 'focusDir'; dir: Dir } | { do: 'moveDir'; dir: Dir }
   | { do: 'select' } | { do: 'selectAll' } | { do: 'grow'; f: number } | { do: 'equalize' } | { do: 'layout' }
-  | { do: 'minimize' } | { do: 'maximize' } | { do: 'only' } | { do: 'close' } | { do: 'closeAll' } | { do: 'fitApp' } | { do: 'exit' };
+  | { do: 'minimize' } | { do: 'maximize' } | { do: 'only' } | { do: 'close' } | { do: 'closeAll' } | { do: 'fitApp' } | { do: 'exit' }
+  | { do: 'rename' } | { do: 'exportSet' } | { do: 'importSet' };
 
 /**
  * キャンバスのノーマルモードのキー(5.3)。hjkl でウィンドウを選び、i / Enter で操作モードに入る。
@@ -70,6 +86,7 @@ export const normal: Record<string, NormalAction> = {
   i: { do: 'operate' }, Enter: { do: 'operate' }, ' ': { do: 'select' },
   f: { do: 'maximize' }, m: { do: 'minimize' }, K: { do: 'all' }, Tab: { do: 'home' }, '?': { do: 'help' },
   w: { do: 'windowMode' }, r: { do: 'history' }, s: { do: 'autoHideBar' }, S: { do: 'sync' }, M: { do: 'globalMute' }, R: { do: 'record' },
+  y: { do: 'copyWindow' }, p: { do: 'shot' },
   Escape: { do: 'escape' }, 'C-[': { do: 'escape' },
 };
 
@@ -103,7 +120,8 @@ export const windowKeys: Record<string, WindowAction> = {
   H: { do: 'moveDir', dir: 'h' }, J: { do: 'moveDir', dir: 'j' }, K: { do: 'moveDir', dir: 'k' }, L: { do: 'moveDir', dir: 'l' },
   ' ': { do: 'select' }, a: { do: 'selectAll' },
   '+': { do: 'grow', f: 1.1 }, '-': { do: 'grow', f: 1 / 1.1 }, '=': { do: 'equalize' }, t: { do: 'layout' },
-  m: { do: 'minimize' }, f: { do: 'maximize' }, o: { do: 'only' }, x: { do: 'close' }, X: { do: 'closeAll' }, r: { do: 'fitApp' },
+  m: { do: 'minimize' }, f: { do: 'maximize' }, o: { do: 'only' }, x: { do: 'close' }, X: { do: 'closeAll' }, r: { do: 'fitApp' }, n: { do: 'rename' },
+  E: { do: 'exportSet' }, O: { do: 'importSet' },
   q: { do: 'exit' }, Escape: { do: 'exit' }, 'C-[': { do: 'exit' },
 };
 for (let n = 1; n <= 9; n++) windowKeys[String(n)] = { do: 'focusN', n };
@@ -153,6 +171,8 @@ export const canvasCommands: CommandDef<NormalAction>[] = [
   { id: { do: 'all' }, key: 'K', label: '全ウィンドウ再生 / 停止' },
   { id: { do: 'globalMute' }, key: 'M', label: '全体のミュート' }, { id: { do: 'sync' }, key: 'S', label: '同期再生' },
   { id: { do: 'autoHideBar' }, key: 's', label: '上部のバーを隠す / 出す' },
+  { id: { do: 'copyWindow' }, key: 'y', label: 'ウィンドウ全体を画像としてコピー' },
+  { id: { do: 'shot' }, key: 'p', label: 'スクリーンショットモード(画像の保存・コピー)' },
   { id: { do: 'input' }, key: 'i', label: '入力モード(ライブ)' }, { id: { do: 'sendText' }, key: 'I', label: '文字列を送る(ライブ)' },
   { id: { do: 'record' }, key: 'R', label: '録画の開始 / 停止(ライブ)' }, { id: { do: 'live' }, key: 'G', label: 'ライブへ戻る(巻き戻し中)' },
 ];
@@ -167,6 +187,8 @@ export const windowCommands: CommandDef<WindowAction>[] = [
   { id: { do: 'minimize' }, key: 'w m', label: '最小化' }, { id: { do: 'maximize' }, key: 'w f', label: '最大化 / 元に戻す' },
   { id: { do: 'only' }, key: 'w o', label: 'ほかを閉じる' }, { id: { do: 'close' }, key: 'w x', label: 'ウィンドウを閉じる' },
   { id: { do: 'closeAll' }, key: 'w X', label: '全部閉じる' }, { id: { do: 'fitApp' }, key: 'w r', label: 'アプリの大きさを合わせる(ライブ)' },
+  { id: { do: 'rename' }, key: 'w n', label: '名前を変える' },
+  { id: { do: 'exportSet' }, key: 'w E', label: 'ウィンドウのセットを書き出す' }, { id: { do: 'importSet' }, key: 'w O', label: 'ウィンドウのセットを読み込む' },
 ];
 
 /** 操作パネルの上に出す、画面にボタンがない操作 */
@@ -183,8 +205,28 @@ export const quickPlayCommands: CommandDef<NormalAction>[] = [
 export const windowHelp: [string, string][] = [
   ['1–9', ja.wFocusN], ['h/j/k/l', ja.wFocusDir], ['H/J/K/L', ja.wMoveDir], ['Space', ja.wSelect], ['a', ja.wSelectAll],
   ['+ / -', `${ja.wGrow} / ${ja.wShrink}`], ['=', ja.wEqualize], ['t', ja.wLayout], ['m', ja.minimize], ['f', ja.wMaximize],
-  ['o', ja.wOnly], ['x', ja.wClose], ['X', ja.wCloseAll], ['r', ja.wFitApp], ['q', ja.windowModeExit],
+  ['n', ja.wRename], ['E', ja.wExportSet], ['O', ja.wImportSet], ['o', ja.wOnly], ['x', ja.wClose], ['X', ja.wCloseAll], ['r', ja.wFitApp],
+  ['q', ja.windowModeExit],
 ];
+
+/** スクリーンショットモード(20.3)のキー */
+export const shotKeys: Record<string, 'toggle' | ShotScope | 'take' | 'exit'> = {
+  t: 'toggle', a: 'canvas', w: 'whole', v: 'visible', r: 'part', Enter: 'take', ' ': 'take', q: 'exit', Escape: 'exit', 'C-[': 'exit',
+};
+/** スクリーンショットモードで覚えておく、保存かコピーかと撮る範囲 */
+const SHOT_KEY = 'dew.shot';
+function loadShot(): { scope: ShotScope; save: boolean } {
+  try {
+    const v = JSON.parse(localStorage.getItem(SHOT_KEY) ?? 'null') as { scope?: unknown; save?: unknown } | null;
+    const scope = (['canvas', 'whole', 'visible', 'part'] as const).find((x) => x === v?.scope);
+    // キャンバス全体は選んだらすぐ撮るので、次に入ったときはウィンドウ全体から
+    return { scope: scope && scope !== 'canvas' ? scope : 'whole', save: v?.save !== false };
+  } catch {
+    return { scope: 'whole', save: true };
+  }
+}
+/** CSV で選んでいる範囲(位置は並べ替え・フィルター後、列は元の列番号) */
+type PartRange = { win: number; a: { pos: number; col: number }; b: { pos: number; col: number } };
 
 type Props = {
   active: boolean;
@@ -231,6 +273,17 @@ type Props = {
   onPathChange: (id: number, path: string) => void;
   /** ドキュメントウィンドウの中でリンクから移った(index はウィンドウ内で何番目の文書か) */
   onVisit: (id: number, index: number) => void;
+  /** 名前を付けた(空なら元の名前に戻す。20.1) */
+  onRename: (id: number, title: string) => void;
+  /** 比較ウィンドウの表示を変えた */
+  onCompareMode: (id: number, mode: CompareMode) => void;
+  /** 画像を保存する(保存先を選ぶ画面を出す。note は添える知らせ。20.4) */
+  onSave: (blob: Blob, name: string, note?: string) => void;
+  /** ウィンドウのセットの書き出し・読み込み(20.2) */
+  onExportSet: () => void;
+  onImportSet: () => void;
+  /** 配置が変わった(自動の復元のために覚え直す) */
+  onLayoutChange: () => void;
 };
 
 export function Canvas(p: Props) {
@@ -267,6 +320,8 @@ export function Canvas(p: Props) {
   /** ドキュメントウィンドウの操作の入口(操作パネルから使う) */
   const docRuns = useRef(new Map<number, (a: DocAction) => void>());
   const csvRuns = useRef(new Map<number, (a: CsvAction) => void>());
+  /** CSV の表全体・範囲を画像にする入口 */
+  const csvShots = useRef(new Map<number, CsvShot>());
 
   useLayoutEffect(() => {
     const el = area.current;
@@ -291,6 +346,50 @@ export function Canvas(p: Props) {
   const opWins = useRef(new Map<number, OpWindow>());
   /** I の送信用の入力欄 */
   const [textBox, setTextBox] = useState<string | null>(null);
+  /** 戻すのを待っている自由配置の位置(割合) */
+  const pendingRects = useRef<Map<number, Rect> | null>(null);
+  const [layoutTick, setLayoutTick] = useState(0);
+  useEffect(() => {
+    const rects = pendingRects.current;
+    if (!rects || !area.current?.clientWidth) return;
+    pendingRects.current = null;
+    setFree(new Map([...rects].map(([id, r]) => [id, { x: r.x * size.w, y: r.y * size.h, w: r.w * size.w, h: r.h * size.h }])));
+  }, [size, layoutTick]);
+  /**
+   * 名前を変えているウィンドウと、入力中の名前(20.1)。タイトルバーの入力欄は、確定・取り消しのあとに外れたときにも
+   * 終わりを知らせてくるので、終えたことはすぐに分かるよう ref にも持つ
+   */
+  const [renaming, setRenamingState] = useState<{ id: number; value: string } | null>(null);
+  const renamingRef = useRef<{ id: number; value: string } | null>(null);
+  const setRenaming = (r: { id: number; value: string } | null) => {
+    renamingRef.current = r;
+    setRenamingState(r);
+  };
+  /** スクリーンショットモード(20.3)。scope は撮る範囲、save は保存(でなければコピー) */
+  const [shot, setShot] = useState<{ scope: ShotScope; save: boolean } | null>(null);
+  /**
+   * キーで選んでいる上部のバーの項目。入ったときはバーを選んでいて(h/l で選んで Enter)、撮る範囲を決めると null になり、
+   * 撮るもの(ウィンドウ・CSV の範囲)を hjkl で選ぶ。Esc でバーに戻る
+   */
+  const [barAt, setBarAt] = useState<BarItem | null>(null);
+  /** マウスを載せているウィンドウ(ウィンドウ全体・表示範囲のとき、撮る対象として示す) */
+  const [hover, setHover] = useState<number | null>(null);
+  /** CSV で選んでいる範囲と、マウスで選んでいる途中か */
+  const [part, setPart] = useState<PartRange | null>(null);
+  const [dragging, setDragging] = useState(false);
+  /** 撮る対象の枠(画面の座標)。描いたあとに測る。スクロールや大きさの変更でも測り直す */
+  const [shotRect, setShotRect] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
+  const [, setShotTick] = useState(0);
+  useEffect(() => {
+    if (!shot) return;
+    const tick = () => setShotTick((t) => t + 1);
+    window.addEventListener('scroll', tick, true);
+    window.addEventListener('resize', tick);
+    return () => {
+      window.removeEventListener('scroll', tick, true);
+      window.removeEventListener('resize', tick);
+    };
+  }, [shot]);
   const focusedWin = ws.find((w) => w.id === p.focused);
   const focusedLive = focusedWin?.live && !focusedWin.live.ended ? focusedWin : undefined;
   const lead = opIds.length ? ws.find((w) => w.id === opIds[0]) : undefined;
@@ -313,6 +412,7 @@ export function Canvas(p: Props) {
   /** ヒントの帯: ノーマルモードは共通のキー、操作モードはフォーカス中のウィンドウの種類と状態で効くキー(4.4) */
   const canvasHints = (): [string, string][] => {
     const H = ja.canvasHints;
+    if (shot) return barAt !== null ? H.shotBar : shot.scope === 'part' ? H.shotPart : H.shot;
     if (!lead) {
       // 状態で変わるキーは、今押したら何が起きるかを出す
       const focusedWin = ws.find((w) => w.id === p.focused);
@@ -583,6 +683,10 @@ export function Canvas(p: Props) {
       case 'live': return targets().forEach((t) => (t as LiveApi).goLive?.());
       case 'compareMode': return focusedApi()?.cycleMode?.();
       case 'escape': return exitOp();
+      case 'copyWindow':
+        if (p.focused === null) return p.onMessage(ja.snapNoWindow);
+        return copyWindow(p.focused);
+      case 'shot': return startShot();
       default:
         return runPlay(a);
     }
@@ -637,8 +741,341 @@ export function Canvas(p: Props) {
         return (apis.current.get(focusedLive.id) as LiveApi | null | undefined)?.fitApp?.();
       }
       case 'exit': return setWindowMode(false);
+      // 名前・セットの書き出しと読み込みのあとも、ウィンドウ操作モードのまま(q で抜けるまで続けて操作できるように)
+      case 'rename': return focusedWin ? startRename(focusedWin.id) : p.onMessage(ja.snapNoWindow);
+      case 'exportSet': return p.onExportSet();
+      case 'importSet': return p.onImportSet();
     }
   };
+
+  // ---- 名前を変える(20.1): タイトルバーの名前の所が入力欄になる ----
+  const startRename = (id: number) => {
+    const w = ws.find((x) => x.id === id);
+    if (!w) return;
+    exitOp();
+    if (minimized.has(id)) focus(id);
+    else p.onFocus(id);
+    setRenaming({ id, value: w.title ?? defaultName(w) });
+  };
+  const endRename = (commit: boolean) => {
+    const r = renamingRef.current;
+    if (!r) return;
+    setRenaming(null);
+    const w = ws.find((x) => x.id === r.id);
+    // 元の名前と同じなら付けない(元の名前に戻す)
+    if (commit && w) p.onRename(w.id, r.value.trim() === defaultName(w) ? '' : r.value.trim());
+  };
+
+  // ---- 画像にする(20.3) ----
+  const sectionOf = (id: number) => area.current?.querySelector<HTMLElement>(`section[data-win="${id}"]`) ?? null;
+  /** 撮る。canvas はキャンバス全体、whole はウィンドウ全体、visible は表示している範囲、part は CSV の範囲 */
+  const capture = async (scope: ShotScope, id: number | null, range?: ShotRange): Promise<{ canvas: HTMLCanvasElement; note?: string } | null> => {
+    const root = area.current;
+    if (!root) return null;
+    if (scope === 'canvas') {
+      const c = await captureCanvas(root);
+      return c && { canvas: c };
+    }
+    const w = ws.find((x) => x.id === id);
+    const section = id === null ? null : sectionOf(id);
+    if (!w || !section) return null;
+    const csv = csvShots.current.get(w.id);
+    if (scope === 'part') return csv && range ? csv.capture(range) : null;
+    if (scope === 'visible') {
+      const c = await captureWindow(section);
+      return c && { canvas: c };
+    }
+    if (isCsv(w)) return csv ? csv.capture() : null;
+    const target = section.querySelector<HTMLElement>('[data-capture]');
+    if (target?.dataset.capture === 'dom') {
+      const r = await captureDomWhole(target);
+      return { canvas: r.canvas, note: r.cut ? ja.snapCut : undefined };
+    }
+    const c = target ? await captureMediaWhole(target) : null;
+    return c && { canvas: c };
+  };
+  /**
+   * 撮ったものをコピーするか保存する(保存先は App の画面で選ぶ)。コピーは、画像を作り終える前に
+   * クリップボードへ渡す(押したキー・クリックの許可が切れないように)
+   */
+  const deliver = async (made: Promise<{ canvas: HTMLCanvasElement; note?: string } | null>, name: string, save: boolean, copied = ja.snapCopied(name)) => {
+    let note: string | undefined;
+    const blob = made.then((r) => {
+      if (!r) throw new Error(ja.snapNothing);
+      note = r.note;
+      return toBlob(r.canvas);
+    });
+    try {
+      if (save) return p.onSave(await blob, pngName(name), note);
+      await copyPng(blob);
+      p.onMessage([copied, note].filter(Boolean).join('\n'));
+    } catch (e) {
+      const m = e instanceof Error ? e.message : String(e);
+      p.onMessage(m === ja.snapNothing ? m : ja.snapFailed(m));
+    }
+  };
+  const nameOf = (id: number | null) => {
+    const w = ws.find((x) => x.id === id);
+    return w ? w.title || defaultName(w) : 'dew-canvas';
+  };
+  /** y・タイトルバーのコピー: ウィンドウ全体をコピーする */
+  const copyWindow = (id: number) => void deliver(capture('whole', id), nameOf(id), false);
+
+  // ---- スクリーンショットモード(20.3) ----
+  const startShot = () => {
+    if (!shown.length) return p.onMessage(ja.snapNoWindow);
+    exitOp();
+    setWindowMode(false);
+    setHover(null);
+    setPart(null);
+    const prefs = loadShot();
+    // 前回の「範囲を選ぶ」は、フォーカス中のウィンドウが CSV のときだけ引き継ぐ。まずは画面を暗くして、上部のバーを選ぶ
+    const csv = focusedWin && isCsv(focusedWin) && csvShots.current.has(focusedWin.id);
+    const next = prefs.scope === 'part' && !csv ? { ...prefs, scope: 'whole' as const } : prefs;
+    setShot(next);
+    setBarAt(next.scope);
+  };
+  const endShot = () => {
+    setShot(null);
+    setBarAt(null);
+    setPart(null);
+    setHover(null);
+    setDragging(false);
+  };
+  /** 撮るものを選んでいるところから、上部のバーに戻る */
+  const backToBar = () => {
+    if (!shot) return;
+    setBarAt(shot.scope);
+    setPart(null);
+    setHover(null);
+    setDragging(false);
+  };
+  const changeShot = (next: { scope: ShotScope; save: boolean }) => {
+    setShot(next);
+    try {
+      localStorage.setItem(SHOT_KEY, JSON.stringify(next));
+    } catch {
+      // 覚えられなくても撮れる
+    }
+  };
+  /** 範囲を選べる CSV のウィンドウ: フォーカス中のもの、なければ表示中の最初のもの */
+  const focusedCsv = () => {
+    const list = shown.filter((w) => isCsv(w) && csvShots.current.has(w.id));
+    return list.find((w) => w.id === p.focused)?.id ?? list[0]?.id ?? null;
+  };
+  /** CSV の範囲を、選択中のセル1つから始める。CSV でなければ始めない */
+  const beginPart = (cur: { scope: ShotScope; save: boolean }, id: number | null) => {
+    const api = id === null ? undefined : csvShots.current.get(id);
+    if (id === null || !api) {
+      p.onMessage(ja.shotNeedCsv);
+      return false;
+    }
+    if (id !== p.focused) p.onFocus(id);
+    const c = api.current();
+    setPart({ win: id, a: c, b: c });
+    changeShot({ ...cur, scope: 'part' });
+    setBarAt(null);
+    return true;
+  };
+  /** 撮る範囲を決める。キャンバス全体はすぐ撮り、ほかは撮るものを選ぶところへ */
+  const setScope = (scope: ShotScope) => {
+    if (!shot) return;
+    if (scope === 'canvas') return take({ ...shot, scope });
+    if (scope === 'part') return void beginPart(shot, focusedCsv());
+    setPart(null);
+    changeShot({ ...shot, scope });
+    setBarAt(null);
+  };
+  const partEnabled = shown.some((w) => isCsv(w));
+  /** 上部のバーの項目を押す(Enter・クリック) */
+  const pressBar = (item: BarItem) => {
+    if (!shot) return;
+    if (item === 'save' || item === 'copy') return changeShot({ ...shot, save: item === 'save' });
+    if (item === 'close') return endShot();
+    setScope(item);
+  };
+  /** 範囲の列と行(選んだ2つの角から) */
+  const rangeOf = (r: PartRange): ShotRange | null => {
+    const api = csvShots.current.get(r.win);
+    if (!api) return null;
+    const order = api.order();
+    const [i, j] = [order.indexOf(r.a.col), order.indexOf(r.b.col)].sort((x, y) => x - y);
+    if (i! < 0) return null;
+    return { p0: Math.min(r.a.pos, r.b.pos), p1: Math.max(r.a.pos, r.b.pos), cols: order.slice(i, j! + 1) };
+  };
+  /** 撮る(撮ったらモードを抜ける) */
+  const take = (cur = shot, id = hover ?? p.focused, range = part) => {
+    if (!cur) return;
+    let made: ReturnType<typeof capture>;
+    let name: string;
+    let copied: string | undefined;
+    if (cur.scope === 'part') {
+      const r = range && rangeOf(range);
+      if (!range || !r) return p.onMessage(ja.shotNeedRange);
+      made = capture('part', range.win, r);
+      name = nameOf(range.win);
+    } else if (cur.scope === 'canvas') {
+      made = capture('canvas', null);
+      name = 'dew-canvas';
+      copied = ja.snapCanvasCopied;
+    } else {
+      if (id === null || !shown.some((w) => w.id === id)) return p.onMessage(ja.snapNoWindow);
+      made = capture(cur.scope, id);
+      name = nameOf(id);
+    }
+    endShot();
+    void deliver(made, name, cur.save, copied);
+  };
+  /** CSV の範囲の端(b)を動かす */
+  const extendPart = (dr: number, dc: number) => {
+    const api = part && csvShots.current.get(part.win);
+    if (!part || !api) return;
+    const order = api.order();
+    const ci = Math.max(0, Math.min(order.length - 1, order.indexOf(part.b.col) + dc));
+    const b = { pos: Math.max(0, Math.min(api.total() - 1, part.b.pos + dr)), col: order[ci] ?? part.b.col };
+    setPart({ ...part, b });
+    api.reveal(b.pos, b.col);
+  };
+  const shotKey = (key: string) => {
+    if (!shot) return;
+    const a = shotKeys[key];
+    // Esc・q: 撮るものを選んでいるときはバーに戻り、バーではモードを抜ける
+    if (a === 'exit') return barAt === null ? backToBar() : endShot();
+    if (a === 'toggle') return changeShot({ ...shot, save: !shot.save });
+    // キーで撮るときは、マウスを載せているものではなくフォーカス中のウィンドウ
+    if (a === 'take') return barAt !== null ? pressBar(barAt) : take(shot, p.focused);
+    if (a) return setScope(a);
+    // 1–9: 番号のウィンドウを選ぶ(範囲のときは CSV だけ)。バーからは、撮るものを選ぶところへ移る
+    if (/^[1-9]$/.test(key)) {
+      const w = ws[Number(key) - 1];
+      if (!w || minimized.has(w.id)) return;
+      setHover(null);
+      if (shot.scope === 'part') return void beginPart(shot, isCsv(w) ? w.id : null);
+      setBarAt(null);
+      return p.onFocus(w.id);
+    }
+    // バー: h/l で項目を選ぶ
+    if (barAt !== null) {
+      const d = ({ h: -1, ArrowLeft: -1, l: 1, ArrowRight: 1 } as Record<string, number>)[key];
+      if (!d) return;
+      const items = barItems(partEnabled);
+      const i = items.indexOf(barAt);
+      return setBarAt(items[Math.max(0, Math.min(items.length - 1, (i < 0 ? 0 : i) + d))]!);
+    }
+    const dir = ({ h: [0, -1], l: [0, 1], k: [-1, 0], j: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1], ArrowUp: [-1, 0], ArrowDown: [1, 0] } as Record<string, [number, number]>)[key];
+    const big = ({ H: [0, -10], L: [0, 10], K: [-10, 0], J: [10, 0] } as Record<string, [number, number]>)[key];
+    if (shot.scope === 'part') {
+      const d = dir ?? big;
+      return d && extendPart(d[0], d[1]);
+    }
+    if (dir) {
+      setHover(null);
+      return runWindow({ do: 'focusDir', dir: ({ h: 'h', l: 'l', k: 'k', j: 'j', ArrowLeft: 'h', ArrowRight: 'l', ArrowUp: 'k', ArrowDown: 'j' } as const)[key as 'h']! });
+    }
+  };
+  /** その位置にあるウィンドウ・CSV のセル(重ね物の下も見る) */
+  const winAt = (x: number, y: number) => {
+    for (const el of document.elementsFromPoint(x, y)) {
+      const sec = el.closest<HTMLElement>('section.window[data-win]');
+      if (sec) return Number(sec.dataset.win);
+    }
+    return null;
+  };
+  const cellAt = (x: number, y: number) => {
+    for (const el of document.elementsFromPoint(x, y)) {
+      const row = el.closest<HTMLElement>('[data-pos]');
+      const sec = row?.closest<HTMLElement>('section.window[data-win]');
+      if (!row || !sec) continue;
+      const win = Number(sec.dataset.win);
+      const api = csvShots.current.get(win);
+      if (!api) continue;
+      const cell = el.closest<HTMLElement>('[role="gridcell"][data-col]');
+      return { win, pos: Number(row.dataset.pos), col: cell ? Number(cell.dataset.col) : (api.order()[0] ?? 0) };
+    }
+    return null;
+  };
+  /** 撮る対象の枠(画面の座標)。範囲は、見えているセルの重なり */
+  const shotBox = (): DOMRect | null => {
+    if (!shot) return null;
+    if (shot.scope === 'canvas') return area.current?.getBoundingClientRect() ?? null;
+    if (shot.scope !== 'part') {
+      // バーを選んでいる間は、マウスを載せたウィンドウだけ示す(画面全体を暗くしておく)
+      const id = hover ?? (barAt === null ? p.focused : null);
+      return id === null || !shown.some((w) => w.id === id) ? null : (sectionOf(id)?.getBoundingClientRect() ?? null);
+    }
+    const r = part && rangeOf(part);
+    const grid = part && sectionOf(part.win)?.querySelector<HTMLElement>('.csv-scroll');
+    if (!r || !grid) return null;
+    const cols = new Set(r.cols);
+    let box: { l: number; t: number; r: number; b: number } | null = null;
+    for (const row of grid.querySelectorAll<HTMLElement>('[data-pos]')) {
+      const pos = Number(row.dataset.pos);
+      if (pos < r.p0 || pos > r.p1) continue;
+      for (const cell of row.querySelectorAll<HTMLElement>('[role="gridcell"][data-col]')) {
+        if (!cols.has(Number(cell.dataset.col))) continue;
+        const c = cell.getBoundingClientRect();
+        box = box ? { l: Math.min(box.l, c.left), t: Math.min(box.t, c.top), r: Math.max(box.r, c.right), b: Math.max(box.b, c.bottom) } : { l: c.left, t: c.top, r: c.right, b: c.bottom };
+      }
+    }
+    if (!box) return null;
+    // 見出しの下・枠の中に収める
+    const g = grid.getBoundingClientRect();
+    const head = grid.querySelector('[role="row"]:not([data-row])')?.getBoundingClientRect().bottom ?? g.top;
+    const l = Math.max(box.l, g.left + grid.clientLeft);
+    const t = Math.max(box.t, head);
+    const rr = Math.min(box.r, g.left + grid.clientLeft + grid.clientWidth);
+    const b = Math.min(box.b, g.top + grid.clientTop + grid.clientHeight);
+    return rr > l && b > t ? new DOMRect(l, t, rr - l, b - t) : null;
+  };
+  // 描いたあとに測る(変わっていなければ描き直さない)
+  useEffect(() => {
+    const id = requestAnimationFrame(() => {
+      const b = shot ? shotBox() : null;
+      const next = b && { x: b.left, y: b.top, w: b.width, h: b.height };
+      setShotRect((r) => (r === next || (r && next && r.x === next.x && r.y === next.y && r.w === next.w && r.h === next.h) ? r : next));
+    });
+    return () => cancelAnimationFrame(id);
+  });
+  /** ホイールは下の画面へ渡す(撮る前にスクロールできるように) */
+  const passWheel = (e: React.WheelEvent) => {
+    for (const el of document.elementsFromPoint(e.clientX, e.clientY)) {
+      if (el.closest('.shot-layer')) continue;
+      for (let x: Element | null = el; x; x = x.parentElement) {
+        const st = getComputedStyle(x);
+        if (/(auto|scroll)/.test(st.overflowY + st.overflowX) && (x.scrollHeight > x.clientHeight || x.scrollWidth > x.clientWidth)) {
+          x.scrollBy(e.deltaX, e.deltaY);
+          return;
+        }
+      }
+      return;
+    }
+  };
+
+  /** 今の配置。自由配置の位置と大きさは、キャンバスの大きさに対する割合にする(画面の大きさが違っても戻せるように) */
+  const layout = (): CanvasLayout => ({
+    mode,
+    rects: new Map(
+      mode === 'free'
+        ? shown.map((w) => {
+            const r = free.get(w.id) ?? rectOf.get(w.id) ?? full;
+            return [w.id, { x: r.x / size.w, y: r.y / size.h, w: r.w / size.w, h: r.h / size.h }] as const;
+          })
+        : [],
+    ),
+    minimized: new Set(minimized),
+    maximized,
+  });
+  const setLayout = (l: CanvasLayout) => {
+    setMode(l.mode);
+    setMinimized(new Set(l.minimized));
+    setMaximized(l.maximized);
+    // 隠れている間(Home にいるとき)は大きさが分からないので、出たときに位置を戻す
+    pendingRects.current = l.rects;
+    if (area.current?.clientWidth) setLayoutTick((t) => t + 1);
+  };
+  // 配置が変わったら知らせる(自動の復元のために覚え直してもらう)
+  const { onLayoutChange } = p;
+  useEffect(() => onLayoutChange(), [mode, free, minimized, maximized, onLayoutChange]);
 
   /** 並び順で `a` と `b` を入れ替える(番号も変わる) */
   const swap = (a: number, b: number) => {
@@ -685,10 +1122,17 @@ export function Canvas(p: Props) {
     pauseAll: () => apis.current.forEach((a, id) => !ws.find((w) => w.id === id)?.live && a?.setPlaying(false)),
     doc: (a) => p.focused !== null && docRuns.current.get(p.focused)?.(a),
     csv: (a) => p.focused !== null && csvRuns.current.get(p.focused)?.(a),
+    layout,
+    setLayout,
   }));
 
   const windowMap = new KeySequence(windowKeys);
   useKeys((k, e) => {
+    // スクリーンショットモード: そのモードのキーだけ受け付ける
+    if (shot) {
+      e.preventDefault();
+      return shotKey(k.key);
+    }
     if (windowMode) {
       const a = windowMap.push(k.key);
       if (a === null || a === 'pending') return;
@@ -724,9 +1168,9 @@ export function Canvas(p: Props) {
         return exitOp();
       }
       // ウィンドウが使わなかったキーは、キャンバス全体のキー(Tab・w・r・f・? など)として効かせる。
-      // ウィンドウを選ぶ hjkl・Space と、操作モードに入る i / Enter は除く
+      // ウィンドウを選ぶ hjkl・Space と、操作モードに入る i / Enter、ノーマルモードだけの画像のコピー・保存(20.3)は除く
       const g = normal[k.key];
-      if (g && g.do !== 'focusDir' && g.do !== 'operate' && g.do !== 'select') {
+      if (g && !['focusDir', 'operate', 'select', 'copyWindow', 'shot'].includes(g.do)) {
         e.preventDefault();
         return runNormal(g);
       }
@@ -736,7 +1180,14 @@ export function Canvas(p: Props) {
     if (a === null) return;
     e.preventDefault();
     if (a !== 'pending') runNormal(a);
-  }, p.active && !liveInput && textBox === null);
+  }, p.active && !liveInput && textBox === null && renaming === null);
+  // 画面を離れたら(Home へ移ったときなど)、スクリーンショットモードを抜ける
+  if (shot && !p.visible) {
+    setShot(null);
+    setBarAt(null);
+    setPart(null);
+    setHover(null);
+  }
 
   // ライブの入力モード: ページのキーをすべて受け取り、操作モードのライブウィンドウへ送る。Ctrl+[ で抜ける(5.5。Esc はアプリへ)。
   // 複数のウィンドウへ送るときは、キーの行き先が1つしかないので、ウィンドウごとに「押して離す」を送る(押しっぱなしは送れない)
@@ -810,7 +1261,7 @@ export function Canvas(p: Props) {
               }}
             >
               <span className="chip-number">{i + 1}</span>
-              {w.live ? w.live.title || ja.liveUntitled : w.members ? ja.compareTitle(w.members.map((m) => basename(m.path))) : basename(w.path)}
+              {w.title || defaultName(w)}
             </button>
           ))}
         </div>
@@ -878,7 +1329,14 @@ export function Canvas(p: Props) {
             {mode === 'tile' ? ja.layoutTile : ja.layoutFree}
           </button>
         )}
-        <Toolbar {...p.toolbar} />
+        <Toolbar
+          {...p.toolbar}
+          lead={
+            <button type="button" className={`icon-button${shot ? ' toggled' : ''}`} title={ja.shotKey} aria-label={ja.shot} aria-pressed={!!shot} onClick={() => (shot ? endShot() : startShot())}>
+              <Icon name="camera" />
+            </button>
+          }
+        />
       </header>
       <div
         ref={area}
@@ -890,6 +1348,13 @@ export function Canvas(p: Props) {
         {ws.map((w, i) => {
           // 枠と配置は1ファイルのウィンドウと比較ウィンドウで共通
           const frame = {
+            winId: w.id,
+            title: w.title,
+            renaming: renaming?.id === w.id ? renaming.value : null,
+            onRenameStart: () => startRename(w.id),
+            onRenameChange: (value: string) => setRenaming({ id: w.id, value }),
+            onRenameEnd: endRename,
+            onCopy: () => copyWindow(w.id),
             number: i + 1,
             rect: compact ? full : (rectOf.get(w.id) ?? full),
             focused: w.id === p.focused,
@@ -951,6 +1416,7 @@ export function Canvas(p: Props) {
                 onRegister={(run) => (run ? csvRuns.current.set(w.id, run) : csvRuns.current.delete(w.id))}
                 onOp={registerOp}
                 onShare={(m) => share(w.id, m)}
+                onShot={(x) => (x ? csvShots.current.set(w.id, x) : csvShots.current.delete(w.id))}
               />
             );
           if (isDocument(w))
@@ -977,7 +1443,18 @@ export function Canvas(p: Props) {
               />
             );
           return w.members ? (
-            <CompareWindow key={w.id} {...frame} id={w.id} members={w.members} audible={audible} onHasAudio={onHasAudio} api={register} onError={p.onError} />
+            <CompareWindow
+              key={w.id}
+              {...frame}
+              id={w.id}
+              members={w.members}
+              initialMode={w.compareMode}
+              onModeChange={(m) => p.onCompareMode(w.id, m)}
+              audible={audible}
+              onHasAudio={onHasAudio}
+              api={register}
+              onError={p.onError}
+            />
           ) : (
             <PlayerWindow key={w.id} {...frame} id={w.id} path={w.path} media={w.media} audible={audible} onHasAudio={onHasAudio} api={register} />
           );
@@ -1016,6 +1493,63 @@ export function Canvas(p: Props) {
             }}
           />
         </Dialog>
+      )}
+      {shot && (
+      <>
+        {/* 画面を少し暗くし、撮る対象だけ明るく残す。押す・ドラッグは、この層が受け取る */}
+        <div
+          className="shot-layer"
+          data-testid="shot-layer"
+          onPointerMove={(e) => {
+            if (shot.scope === 'part') {
+              if (!dragging || !part) return;
+              const c = cellAt(e.clientX, e.clientY);
+              if (c && c.win === part.win && (c.pos !== part.b.pos || c.col !== part.b.col)) setPart({ ...part, b: { pos: c.pos, col: c.col } });
+              return;
+            }
+            // 止まったマウスの上にこの層が出たときにも届くので、動かしたときだけ
+            if (shot.scope !== 'canvas' && (e.movementX || e.movementY)) setHover(winAt(e.clientX, e.clientY));
+          }}
+          onPointerDown={(e) => {
+            if (e.button !== 0) return;
+            if (shot.scope === 'canvas') return take();
+            if (shot.scope !== 'part') {
+              const id = winAt(e.clientX, e.clientY);
+              if (id === null) return;
+              p.onFocus(id);
+              return take(shot, id);
+            }
+            const c = cellAt(e.clientX, e.clientY);
+            if (!c) return;
+            if (c.win !== p.focused) p.onFocus(c.win);
+            setBarAt(null);
+            e.currentTarget.setPointerCapture(e.pointerId);
+            setDragging(true);
+            setPart({ win: c.win, a: { pos: c.pos, col: c.col }, b: { pos: c.pos, col: c.col } });
+          }}
+          onPointerUp={() => {
+            if (!dragging) return;
+            setDragging(false);
+            take();
+          }}
+          onWheel={passWheel}
+        >
+          {shotRect ? (
+            <div className={`shot-hole ${shot.scope}`} data-testid="shot-hole" style={{ left: shotRect.x, top: shotRect.y, width: shotRect.w, height: shotRect.h }} />
+          ) : (
+            <div className="shot-dim" />
+          )}
+        </div>
+        <ShotBar
+          save={shot.save}
+          scope={shot.scope}
+          at={barAt}
+          partEnabled={partEnabled}
+          onSave={(save) => changeShot({ ...shot, save })}
+          onScope={setScope}
+          onClose={endShot}
+        />
+      </>
       )}
       {p.hints && !compact && (
         <div className="canvas-hints" onPointerDown={exitOp}>

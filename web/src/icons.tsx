@@ -60,6 +60,11 @@ import dropDown from '@material-symbols/svg-400/rounded/arrow_drop_down.svg?raw'
 import check from '@material-symbols/svg-400/rounded/check.svg?raw';
 import download from '@material-symbols/svg-400/rounded/download.svg?raw';
 import upload from '@material-symbols/svg-400/rounded/upload.svg?raw';
+import camera from '@material-symbols/svg-400/rounded/photo_camera.svg?raw';
+import region from '@material-symbols/svg-400/rounded/screenshot_region.svg?raw';
+import monitor from '@material-symbols/svg-400/rounded/screenshot_monitor.svg?raw';
+import fileOpen from '@material-symbols/svg-400/rounded/file_open.svg?raw';
+import fileSave from '@material-symbols/svg-400/rounded/file_save.svg?raw';
 import './icons.css';
 
 const svgs = {
@@ -68,7 +73,7 @@ const svgs = {
   close, fullscreen, volume, volumeOff, grid, list, minimize, maximize, restore,
   history, help, menu, power, tile, free, search, sync, compare, zoomIn, zoomOut, keyboard, record, stopRecord, article, table, copy,
   arrowBack, arrowForward, toc, textDecrease, textIncrease, arrowUp, arrowDown, dropDown,
-  filter, filterOff, visibility, palette, tune, check, download, upload,
+  filter, filterOff, visibility, palette, tune, check, download, upload, camera, region, monitor, fileOpen, fileSave,
 };
 
 export type IconName = keyof typeof svgs;
