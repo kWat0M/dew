@@ -121,10 +121,23 @@
   cursor: default;
 }
 
-/* キーで選んでいる項目(MD3 のフォーカスの印) */
-.shot-bar .kbd {
-  outline: 2px solid var(--md-sys-color-secondary);
-  outline-offset: -2px;
+/* バーを操作している間は、バーを枠で囲む。撮るものを選んでいる間は、バーを控えめにする */
+.shot-bar.active {
+  outline: 2px solid var(--md-sys-color-primary);
+}
+
+.shot-bar.picking {
+  opacity: 0.72;
+}
+
+/* キーで選んでいる項目: 太い枠と、MD3 のフォーカスの色の層(選んでいる範囲の色と重なっても見分けられるように) */
+.shot-bar .kbd,
+.shot-bar .kbd:hover {
+  box-shadow: inset 0 0 0 3px var(--md-sys-color-secondary);
+  background-image: linear-gradient(
+    color-mix(in srgb, var(--md-sys-color-on-surface) var(--md-sys-state-focus-opacity), transparent),
+    color-mix(in srgb, var(--md-sys-color-on-surface) var(--md-sys-state-focus-opacity), transparent)
+  );
 }
 
 .shot-guide {
@@ -182,8 +195,14 @@
   outline-offset: 2px;
 }
 
-.save-where button:focus {
-  outline-offset: -3px;
+/* 切り替えは外側の枠で切れるので、内側に太い枠とフォーカスの色の層を出す */
+.nav-dialog .save-where button:focus {
+  outline: none;
+  box-shadow: inset 0 0 0 3px var(--md-sys-color-secondary);
+  background-image: linear-gradient(
+    color-mix(in srgb, var(--md-sys-color-on-surface) var(--md-sys-state-focus-opacity), transparent),
+    color-mix(in srgb, var(--md-sys-color-on-surface) var(--md-sys-state-focus-opacity), transparent)
+  );
 }
 
 .nav-dialog:focus {

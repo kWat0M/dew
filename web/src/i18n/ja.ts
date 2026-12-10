@@ -170,9 +170,9 @@ export const ja = {
   shotExit: 'スクリーンショットをやめる',
   shotGuide: {
     canvas: 'キャンバス全体を撮ります',
-    whole: '撮るウィンドウをクリック(h/j/k/l で選んで Enter でも)。CSV は表のすべて、Markdown は冒頭から末尾まで',
-    visible: '撮るウィンドウをクリック(h/j/k/l で選んで Enter でも)。いま見えている範囲のまま',
-    part: 'CSV の表のセルをドラッグして範囲を選ぶ(h/j/k/l で端を動かして Enter でも)',
+    whole: '撮るウィンドウをクリック(h/j/k/l で選んで Enter でも。Esc でバーに戻る)。CSV は表のすべて、Markdown は冒頭から末尾まで',
+    visible: '撮るウィンドウをクリック(h/j/k/l で選んで Enter でも。Esc でバーに戻る)。いま見えている範囲のまま',
+    part: 'CSV の表のセルをドラッグして範囲を選ぶ(h/j/k/l で端を動かして Enter でも。Esc でバーに戻る)',
   },
   shotGuideBar: 'h/l で選んで Enter。撮る範囲を決めると、撮るものを選べます(マウスなら、撮るウィンドウをそのままクリック)',
   shotNeedCsv: '範囲を選べるのは CSV のウィンドウです',

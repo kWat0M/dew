@@ -319,6 +319,9 @@ test('保存先・読み込み元の画面を hjkl で操作し、サーバー�
   await expect(save.getByRole('button', { name: '保存', exact: true })).toBeFocused();
   await page.keyboard.press('k');
   await expect(save.getByRole('button', { name: 'サーバー側' })).toBeFocused();
+  // キーの位置は内側の太い枠で示す(選んでいる方とは別に見える)
+  await expect(save.getByRole('button', { name: 'サーバー側' })).toHaveCSS('box-shadow', /inset/);
+  await expect(save.getByRole('button', { name: 'このパソコン' })).toHaveCSS('box-shadow', 'none');
   await page.keyboard.press('Enter');
   await expect(save.getByRole('button', { name: 'サーバー側' })).toHaveAttribute('aria-pressed', 'true');
   // j で欄へ。Enter で打てるようになり、Esc で欄に戻る(画面は閉じない)
@@ -571,9 +574,22 @@ test('CSV の範囲・表全体と、Markdown の全文を画像にする', asyn
   const part = await saveLocal(page);
   expect(pngSize(part.data)).toEqual({ w: Math.round((g.rownum + g.cols[0]! + g.cols[1]!) * 2), h: Math.round((g.head + 3 * g.row) * 2) });
 
-  // キーで範囲を選ぶ: 選択中のセルから l / j で広げて Enter
+  // キーで範囲を選ぶ途中で Esc を押すとバーに戻り、h/l はバーの項目を選ぶ(CSV には届かない)。もう一度 r で選び直す
   await page.keyboard.press('p');
   await page.keyboard.press('r');
+  await page.keyboard.press('l');
+  await page.keyboard.press('j');
+  await expect(page.getByTestId('shot-hole')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(shotBar(page).locator('.kbd')).toHaveText('範囲を選ぶ');
+  await expect(shotBar(page)).toHaveClass(/active/);
+  await expect(page.getByTestId('shot-hole')).toHaveCount(0);
+  await page.keyboard.press('h');
+  await expect(shotBar(page).locator('.kbd')).toHaveText('表示範囲');
+  await page.keyboard.press('l');
+  await page.keyboard.press('Enter');
+  await expect(shotBar(page)).toHaveClass(/picking/);
+  // キーで範囲を選ぶ: 選択中のセルから l / j で広げて Enter
   await page.keyboard.press('l');
   await page.keyboard.press('j');
   await page.keyboard.press('Enter');

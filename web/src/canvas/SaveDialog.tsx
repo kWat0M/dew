@@ -47,11 +47,14 @@ export function TextField({ label, value, onChange, onEnter }: { label: string; 
   );
 }
 
-/** このパソコン / サーバー側 の切り替え(どちらもボタン。Enter・クリックで選ぶ) */
+/**
+ * このパソコン / サーバー側 の切り替え(どちらもボタン。Enter・クリックで選ぶ)。
+ * 選んでいる方はチェックの印と色、キーの位置(フォーカス)は太い枠で示す(両方が同じ所にあっても見分けられるように)
+ */
 export function WhereToggle({ where, onChange }: { where: SaveWhere; onChange: (w: SaveWhere) => void }) {
   const option = (v: SaveWhere, label: string, icon: 'download' | 'monitor') => (
     <button type="button" data-nav="" aria-pressed={where === v} className={where === v ? 'selected' : ''} onClick={() => onChange(v)}>
-      <Icon name={icon} size={18} />
+      <Icon name={where === v ? 'check' : icon} size={18} />
       {label}
     </button>
   );

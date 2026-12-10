@@ -33,15 +33,15 @@ type Props = {
 export function ShotBar(p: Props) {
   const kbd = (item: BarItem, selected: boolean) => [selected && 'selected', p.at === item && 'kbd'].filter(Boolean).join(' ');
   return (
-    <div className="shot-bar" role="toolbar" aria-label={ja.shot} data-testid="shot-bar">
+    <div className={`shot-bar ${p.at !== null ? 'active' : 'picking'}`} role="toolbar" aria-label={ja.shot} data-testid="shot-bar">
       <div className="shot-row">
         <div className="shot-toggle" role="group" aria-label={`${ja.shotSave} / ${ja.shotCopy}(t)`}>
           <button type="button" aria-pressed={p.save} className={kbd('save', p.save)} onClick={() => p.onSave(true)}>
-            <Icon name="download" size={18} />
+            <Icon name={p.save ? 'check' : 'download'} size={18} />
             {ja.shotSave}
           </button>
           <button type="button" aria-pressed={!p.save} className={kbd('copy', !p.save)} onClick={() => p.onSave(false)}>
-            <Icon name="copy" size={18} />
+            <Icon name={!p.save ? 'check' : 'copy'} size={18} />
             {ja.shotCopy}
           </button>
         </div>
