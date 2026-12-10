@@ -163,6 +163,8 @@ export const ja = {
   slide: 'スライドモード',
   slideKey: 'スライドモード(S)。全画面で、→ / ← でページを送る',
   pdfPage: (n: number, total: number) => `${n} / ${total}`,
+  slidePrev: '前のページ(h / ←)',
+  slideNext: '次のページ(l / →)',
   pdfPrev: '前のページ',
   pdfNext: '次のページ',
   pdfZoomIn: '拡大',

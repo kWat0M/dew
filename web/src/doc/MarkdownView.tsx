@@ -13,6 +13,7 @@ import { api } from '../api/http';
 import { ja } from '../i18n/ja';
 import { Icon } from '../icons';
 import { classifyImage, classifyLink, urlTransform, type Link } from './links';
+import { imageSize, splitFrontmatter } from './slides';
 import './markdown.css';
 
 /** 既定のスキーマに、数式と色分けが使う class と、data:image の画像を足したもの(17.1) */
@@ -38,10 +39,7 @@ const rehypePlugins = [
 ] as const;
 
 /** 先頭の `---` で囲んだフロントマター */
-export function splitFrontmatter(text: string): { meta: string | null; body: string } {
-  const m = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(text);
-  return m ? { meta: m[1]!, body: text.slice(m[0].length) } : { meta: null, body: text };
-}
+export { splitFrontmatter };
 
 type Props = {
   text: string;
@@ -49,6 +47,8 @@ type Props = {
   path: string;
   /** 本文の要素に足すクラス(テキストの表示など。21.6) */
   className?: string;
+  /** スライド(21.5): 画像の alt の w:300 / h:200 を大きさにする */
+  slide?: boolean;
   /** 閲覧範囲の起点(外の画像は出さない) */
   root: string;
   /** 外部の画像を、クリックを待たずに読み込む */
@@ -95,7 +95,7 @@ function ExternalImage({ url, host, alt }: { url: string; host: string; alt: str
   );
 }
 
-function MarkdownViewInner({ text, path, root, externalImages, onLink, onCopyCode, className }: Props) {
+function MarkdownViewInner({ text, path, root, externalImages, onLink, onCopyCode, className, slide }: Props) {
   const { meta, body } = splitFrontmatter(text);
   const components: Components = {
     a: ({ href, children }) => {
@@ -131,14 +131,16 @@ function MarkdownViewInner({ text, path, root, externalImages, onLink, onCopyCod
     },
     img: ({ src, alt }) => {
       const s = classifyImage(path, root, typeof src === 'string' ? src : '');
-      const a = alt ?? '';
+      const sized = slide ? imageSize(alt ?? '') : { alt: alt ?? '' };
+      const a = sized.alt;
+      const style = 'width' in sized || 'height' in sized ? { width: sized.width, height: sized.height } : undefined;
       switch (s.kind) {
         case 'local':
-          return <img src={api.mediaUrl(s.path)} alt={a} loading="lazy" />;
+          return <img src={api.mediaUrl(s.path)} alt={a} loading="lazy" style={style} />;
         case 'data':
-          return <img src={s.url} alt={a} />;
+          return <img src={s.url} alt={a} style={style} />;
         case 'external':
-          return externalImages ? <img src={s.url} alt={a} referrerPolicy="no-referrer" /> : <ExternalImage url={s.url} host={s.host} alt={a} />;
+          return externalImages ? <img src={s.url} alt={a} referrerPolicy="no-referrer" style={style} /> : <ExternalImage url={s.url} host={s.host} alt={a} />;
         case 'outside':
           return (
             <span className="md-blocked">

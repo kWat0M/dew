@@ -190,3 +190,43 @@ test('PDF を開いてページを送り、拡大する', async ({ page, dew }) 
   await page.keyboard.press('=');
   await expect(pdf.getByRole('button', { name: '幅に合わせる' })).toHaveText('100%');
 });
+
+// 21.5: スライド用 Markdown。16:9 のページに分けて描き、操作モードの h / l でページを送る(スクロールしない)
+test('marp: true の Markdown をページに分けて描き、h / l で送る', async ({ page, dew }) => {
+  writeFileSync(
+    join(dew.root, 'deck.md'),
+    ['---', 'marp: true', 'paginate: true', '---', '![bg](image.png)', '# 表紙', '', '---', '# 2ページ目', '', '![w:200](image.jpg)', '', '---', '# 最後', '', '- まとめ'].join('\n'),
+  );
+  await start(page, dew);
+  await page.keyboard.press('Escape');
+  dew.run([join(dew.root, 'deck.md')]);
+  const doc = page.getByTestId('document-window');
+  const frame = doc.getByTestId('slide-frame');
+  await expect(frame).toContainText('表紙');
+  await expect(doc.getByTestId('slide-page')).toHaveText('1 / 3');
+  await expect(doc.getByTestId('slide-number')).toHaveText('1');
+  await expect(doc.getByTestId('slide-bg')).toHaveCount(1);
+  // 16:9 で、ウィンドウに収まる
+  const box = (await frame.boundingBox())!;
+  expect(Math.abs(box.width / box.height - 16 / 9)).toBeLessThan(0.02);
+  // 開いた直後は操作モード。l / j で次へ、h で前へ、g で最初へ。端では止まる
+  await page.keyboard.press('l');
+  await expect(doc.getByTestId('slide-page')).toHaveText('2 / 3');
+  await expect(frame.locator('img')).toHaveAttribute('style', /width: 200px/);
+  await page.keyboard.press('j');
+  await page.keyboard.press('l');
+  await expect(doc.getByTestId('slide-page')).toHaveText('3 / 3');
+  await expect(frame).toContainText('まとめ');
+  await page.keyboard.press('h');
+  await expect(doc.getByTestId('slide-page')).toHaveText('2 / 3');
+  await page.keyboard.press('g');
+  await expect(doc.getByTestId('slide-page')).toHaveText('1 / 3');
+  // スクロールしない(d は何もしない)
+  await page.keyboard.press('d');
+  expect(await doc.getByTestId('doc-scroll').evaluate((e) => e.scrollTop)).toBe(0);
+  // + は表示倍率(枠の中の文字が大きくなる)
+  const size = () => frame.locator('h1').evaluate((h) => h.getBoundingClientRect().height);
+  const before = await size();
+  await page.keyboard.press('+');
+  await expect.poll(size).toBeGreaterThan(before);
+});

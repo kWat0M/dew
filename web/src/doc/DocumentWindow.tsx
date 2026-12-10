@@ -16,12 +16,14 @@ import type { MediaKind } from '../protocol/MediaKind';
 import type { TextDoc } from '../protocol/TextDoc';
 import type { TextEncoding } from '../protocol/TextEncoding';
 import { useStable } from '../useStable';
-import type { HintMode, OpContext, OpWindow } from '../canvas/op';
+import type { HintMode, OpContext, OpWindow, Pager } from '../canvas/op';
+import { parseSlides } from './slides';
 import { classifyLink, dirname, type Link } from './links';
 import { isTextPath, textToMarkdown } from './text';
 import './DocumentWindow.css';
 
 const MarkdownView = lazy(() => import('./MarkdownView'));
+const SlideView = lazy(() => import('./SlideView'));
 
 /** 文字の大きさの5段階(17.3) */
 const SCALES = [0.8, 0.9, 1, 1.15, 1.3];
@@ -177,6 +179,8 @@ type Props = FrameProps & {
   onOpenFiles: (files: { path: string; media: MediaKind }[]) => void;
   onOpenDir: (dir: string) => void;
   onMessage: (m: string) => void;
+  /** スライド用 Markdown のページ(21.5)。スライドでなければ null */
+  onPager: (p: Pager | null) => void;
 };
 
 export function DocumentWindow({
@@ -196,6 +200,7 @@ export function DocumentWindow({
   onOpenFiles,
   onOpenDir,
   onMessage,
+  onPager,
   ...frame
 }: Props) {
   const opMode = frame.opMode;
@@ -317,6 +322,18 @@ export function DocumentWindow({
 
   // 描画し直したら、覚えておいた位置へ
   const doc = loaded?.path === path ? loaded.doc : null;
+  /** スライド用 Markdown(21.5)なら、そのページ */
+  const deck = useMemo(() => (doc && !doc.large && !isImage && !isTextPath(path) ? parseSlides(doc.text) : null), [doc, isImage, path]);
+  const [slidePage, setSlidePage] = useState(0);
+  // 別の文書へ移ったら、最初のページから
+  const [pagePath, setPagePath] = useState(path);
+  if (pagePath !== path) {
+    setPagePath(path);
+    setSlidePage(0);
+  }
+  const pageCount = deck?.pages.length ?? 0;
+  const shownPage = Math.min(slidePage, Math.max(0, pageCount - 1));
+  const goSlide = useStable((n: number) => setSlidePage(Math.max(0, Math.min(pageCount - 1, n))));
   useLayoutEffect(() => {
     const p = pending.current;
     const el = scroller.current;
@@ -557,6 +574,17 @@ export function DocumentWindow({
 
   /** 操作モードのキー(キャンバスから受け取る)。使ったら true */
   const onKey = useStable((k: KeyInfo, ctx: OpContext): boolean => {
+    // スライド: スクロール・リンクヒント・目次・検索は使わず、hjkl・矢印でページを送る(21.5)。+ - = はキャンバスの表示倍率へ
+    if (deck) {
+      const d = ({ h: -1, k: -1, ArrowLeft: -1, ArrowUp: -1, l: 1, j: 1, ArrowRight: 1, ArrowDown: 1 } as Record<string, number>)[k.key];
+      const to = d ? shownPage + d : k.key === 'g' ? 0 : k.key === 'G' ? pageCount - 1 : null;
+      if (to !== null) {
+        goSlide(to);
+        return true;
+      }
+      if (['+', '-', '='].includes(k.key) || isLeaveKey(k.key)) return false;
+      return k.key in docKeys;
+    }
     if (toc) {
       if (k.key === 'o' || k.key === 'Backspace' || isLeaveKey(k.key)) setToc(null);
       else if (k.key === 'j' || k.key === 'ArrowDown') setToc({ ...toc, index: Math.min(toc.items.length - 1, toc.index + 1) });
@@ -625,6 +653,19 @@ export function DocumentWindow({
     onOpRef.current(opWindow);
     return () => onOpRef.current(null);
   }, [opWindow]);
+  // スライドのページを、スライドモードで送れるように渡す(21.4)
+  const pageNow = useStable(() => shownPage);
+  const countNow = useStable(() => pageCount);
+  const pager = useMemo<Pager>(() => ({ count: countNow, page: pageNow, go: goSlide }), [countNow, pageNow, goSlide]);
+  const onPagerRef = useRef(onPager);
+  useLayoutEffect(() => {
+    onPagerRef.current = onPager;
+  });
+  const isDeck = deck !== null;
+  useEffect(() => {
+    onPagerRef.current(isDeck ? pager : null);
+    return () => onPagerRef.current(null);
+  }, [isDeck, pager]);
 
   const name = basename(path);
   const large = doc?.large ?? false;
@@ -633,13 +674,15 @@ export function DocumentWindow({
       {...frame}
       testId="document-window"
       name={name}
+      // スライドの表示倍率は、枠の中の文字の大きさにする(21.5)
+      zoom={deck ? undefined : frame.zoom}
       icon={isImage ? 'image' : isText ? 'text' : 'article'}
     >
       <Popover.Root open={toc !== null} onOpenChange={(o) => !o && setToc(null)}>
         <Popover.Anchor asChild>
           <div
             ref={scroller}
-            className={`doc-scroll${isImage ? ' image' : ''}`}
+            className={`doc-scroll${isImage ? ' image' : ''}${deck ? ' slide' : ''}`}
             data-capture="dom"
             data-testid="doc-scroll"
             style={{ ['--doc-scale' as string]: SCALES[scale] }}
@@ -655,6 +698,10 @@ export function DocumentWindow({
               </div>
             ) : !doc ? (
               <div className="doc-message">{ja.loading}</div>
+            ) : deck ? (
+              <Suspense fallback={<div className="doc-message">{ja.loading}</div>}>
+                <SlideView deck={deck} page={shownPage} path={path} root={root} externalImages={externalImages} zoom={frame.zoom ?? 1} onLink={follow} />
+              </Suspense>
             ) : large ? (
               <div className="md-body" data-testid="doc-body">
                 <pre className="md-plain">{doc.text}</pre>
@@ -741,6 +788,19 @@ export function DocumentWindow({
           }}
         />
       )}
+      {deck ? (
+        <footer className="doc-status" data-testid="doc-status">
+          <div className="doc-status-side" />
+          <div className="doc-nav">
+            <BarButton large icon="arrowBack" label={ja.slidePrev} disabled={shownPage === 0} onClick={() => goSlide(shownPage - 1)} />
+            <span className="doc-note" data-testid="slide-page">
+              {ja.pdfPage(shownPage + 1, pageCount)}
+            </span>
+            <BarButton large icon="arrowForward" label={ja.slideNext} disabled={shownPage >= pageCount - 1} onClick={() => goSlide(shownPage + 1)} />
+          </div>
+          <div className="doc-status-side end" />
+        </footer>
+      ) : (
       <footer className="doc-status" data-testid="doc-status">
         <div className="doc-status-side">
           {deleted && <span className="doc-note error">{ja.docDeleted}</span>}
@@ -800,6 +860,7 @@ export function DocumentWindow({
           )}
         </div>
       </footer>
+      )}
     </WindowFrame>
   );
 }

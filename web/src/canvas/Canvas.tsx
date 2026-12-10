@@ -1343,9 +1343,9 @@ export function Canvas(p: Props) {
         return exitOp();
       }
       // ウィンドウが使わなかったキーは、キャンバス全体のキー(Tab・w・r・f・? など)として効かせる。
-      // ウィンドウを選ぶ hjkl・Space と、操作モードに入る i / Enter、ノーマルモードだけの画像のコピー・保存(20.3)は除く
+      // ウィンドウを選ぶ hjkl・Space と、操作モードに入る i / Enter、ノーマルモードだけの画像のコピー・保存(20.3)とページ送り(21.2)は除く
       const g = normal[k.key];
-      if (g && !['focusDir', 'operate', 'select', 'copyWindow', 'shot', 'page', 'winZoom'].includes(g.do)) {
+      if (g && !['focusDir', 'operate', 'select', 'copyWindow', 'shot', 'page'].includes(g.do)) {
         e.preventDefault();
         return runNormal(g);
       }
@@ -1638,6 +1638,7 @@ export function Canvas(p: Props) {
                 onOpenFiles={p.onOpenFiles}
                 onOpenDir={p.onOpenDir}
                 onMessage={p.onMessage}
+                onPager={(x) => (x ? pagers.current.set(w.id, x) : pagers.current.delete(w.id))}
               />
             );
           return w.members ? (
