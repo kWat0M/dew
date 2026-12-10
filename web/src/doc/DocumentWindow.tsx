@@ -637,6 +637,7 @@ export function DocumentWindow({
           <div
             ref={scroller}
             className={`doc-scroll${isImage ? ' image' : ''}`}
+            data-capture="dom"
             data-testid="doc-scroll"
             style={{ ['--doc-scale' as string]: SCALES[scale] }}
             onScroll={(e) => scrolls.current.set(index, e.currentTarget.scrollTop)}

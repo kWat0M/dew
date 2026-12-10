@@ -35,6 +35,7 @@ import { cleanView, compareKeys, invalidValue, matches, opsFor, searchHit, sortK
 import { FilterDialog, InspectorDialog, JumpDialog, RenameDialog, RulesDialog, SettingsDialog } from './CsvDialogs';
 import { columnLetter, count, csvLine, defaultWidth, display, isNumeric, stepDecimals } from './format';
 import { useLargeRows } from './large';
+import { copyTable, visibleTable } from './visibleTable';
 import './Csv.css';
 
 /** 1行の高さと、ヘッダー・行番号の列の大きさ(px) */
@@ -462,6 +463,15 @@ export default function CsvView({ id, path, events, opMode, onMessage, onRegiste
         const text = r.cells[col] ?? '';
         return copy(text, ja.copied(text));
       }
+      case 'copyTable': {
+        const el = scroller.current;
+        if (!el) return;
+        const t = visibleTable(el);
+        return void copyTable(t).then(
+          () => onMessage(ja.csv.copiedTable(t.rows.length, t.header.length)),
+          () => onMessage(ja.copyFailed),
+        );
+      }
       case 'settings':
         return setDialog({ kind: 'settings' });
       case 'reset':
@@ -692,6 +702,7 @@ export default function CsvView({ id, path, events, opMode, onMessage, onRegiste
       <div
         ref={scroller}
         className="csv-scroll"
+        data-capture="boxes"
         role="grid"
         aria-rowcount={total + 1}
         aria-colcount={order.all.length}

@@ -14,6 +14,9 @@ import type { DownloadSize } from './protocol/DownloadSize';
 import { OpsPanel } from './ui/OpsPanel';
 import type { ToolbarActions } from './ui/Toolbar';
 import { HistoryWindow } from './history/HistoryWindow';
+import type { CompareMode } from './canvas/CompareWindow';
+import { buildSet, isSetFile, layoutOf, parseSet, resolveSet, setFileName, type WindowSet } from './canvas/sets';
+import { saveBlob } from './canvas/snapshot';
 import { docCommands } from './doc/DocumentWindow';
 import { csvCommands } from './csv/keys';
 import { Home, homeCommands, homeQuick, type DirRequest, type HomeAction } from './home/Home';
@@ -31,6 +34,10 @@ const MUTE_LABEL_MS = 5000;
 
 /** 操作したことをサーバへ伝える間隔(dew <ファイル> の送り先を決めるのに使う) */
 const ACTIVE_INTERVAL_MS = 1000;
+
+/** 直前のキャンバス(ページを読み直したときに戻す。20.2)。ブラウザに覚える */
+const CANVAS_KEY = 'dew.canvas';
+type SavedCanvas = { set: WindowSet; ids: number[] };
 
 export function App() {
   const [events] = useState(() => new Events());
@@ -170,6 +177,103 @@ export function App() {
     return () => document.removeEventListener('visibilitychange', onVisible);
   }, []);
 
+  // ウィンドウのセット(20.2)。ライブウィンドウは入れず、読み込んでも残す
+  /** 自動の復元を済ませたか(済むまでは、空のキャンバスで覚えている内容を消さない) */
+  const restored = useRef(false);
+  /**
+   * セットのウィンドウを開き直す。今開いているファイルのウィンドウは閉じる。
+   * restore(読み直したときの自動の復元)では、覚えておいた ID をそのまま使う(ブラウザの履歴がウィンドウを指せるように)
+   */
+  const applySet = useCallback(
+    async (set: WindowSet, how: 'import' | 'restore', savedIds?: number[]) => {
+      const { wins, missing } = await resolveSet(set);
+      // 戻している間に別のファイルが開かれたら、戻さない
+      if (how === 'restore' && windowsRef.current.some((w) => !w.live)) return;
+      const live = windowsRef.current.filter((w) => w.live);
+      const reuse =
+        how === 'restore' &&
+        savedIds?.length === set.windows.length &&
+        new Set(savedIds).size === savedIds.length &&
+        !savedIds.some((id) => live.some((w) => w.id === id));
+      const ids: (number | undefined)[] = set.windows.map(() => undefined);
+      for (const { index } of wins) ids[index] = reuse ? savedIds![index] : nextId.current++;
+      if (reuse) nextId.current = Math.max(nextId.current, ...savedIds!.map((id) => id + 1));
+      const added = wins.map(({ index, win }) => ({ ...win, id: ids[index]! }));
+      setWindows([...live, ...added]);
+      const focus = (set.focused !== null ? ids[set.focused] : undefined) ?? added.at(-1)?.id ?? live.at(-1)?.id ?? null;
+      setFocused(focus);
+      canvasRun.current?.setLayout(layoutOf(set, ids as number[]));
+      const done = how === 'restore' ? ja.setRestored(added.length) : ja.setImported(added.length);
+      setMessage([done, ...(missing.length ? [ja.setMissing(missing)] : [])].join('\n'));
+      if (how === 'import') goCanvas(focus);
+    },
+    [goCanvas],
+  );
+  const restoreCanvas = useCallback(async () => {
+    try {
+      const raw = localStorage.getItem(CANVAS_KEY);
+      if (raw) {
+        const saved = JSON.parse(raw) as SavedCanvas;
+        const set = parseSet(JSON.stringify(saved.set));
+        if (set.windows.length) await applySet(set, 'restore', Array.isArray(saved.ids) ? saved.ids : undefined);
+      }
+    } catch {
+      // 覚えた内容が壊れていても、空のキャンバスで始める
+    } finally {
+      restored.current = true;
+    }
+  }, [applySet]);
+  /** E: 書き出す */
+  const exportSet = useCallback(() => {
+    const wins = windowsRef.current.filter((w) => !w.live);
+    if (!wins.length) return setMessage(ja.setEmpty);
+    const layout = canvasRun.current?.layout();
+    if (!layout) return;
+    const set = buildSet(wins, layout, focusedRef.current);
+    saveBlob(new Blob([JSON.stringify(set, null, 2)], { type: 'application/json' }), setFileName());
+    setMessage(ja.setExported(wins.length, windowsRef.current.length - wins.length));
+  }, []);
+  const importFile = useCallback(
+    async (f: File) => {
+      try {
+        await applySet(parseSet(await f.text()), 'import');
+      } catch (e) {
+        setMessage(ja.setReadFailed(e instanceof Error ? e.message : String(e)));
+      }
+    },
+    [applySet],
+  );
+  /** O: ファイルを選んで読み込む */
+  const setInput = useRef<HTMLInputElement>(null);
+  /** Home 以外の画面に落としたファイル: キャンバスならセットとして読み込む */
+  const onDropOutside = useCallback(
+    (files: File[]) => {
+      if (screenRef.current !== 'canvas') return setMessage(ja.uploadOnHome);
+      if (files.length !== 1 || !isSetFile(files[0]!)) return setMessage(ja.setDropOne);
+      void importFile(files[0]!);
+    },
+    [importFile],
+  );
+  const onRename = useCallback((id: number, title: string) => setWindows((ws) => ws.map((w) => (w.id === id ? { ...w, title: title || undefined } : w))), []);
+  const onCompareMode = useCallback(
+    (id: number, compareMode: CompareMode) => setWindows((ws) => ws.map((w) => (w.id === id && w.compareMode !== compareMode ? { ...w, compareMode } : w))),
+    [],
+  );
+  // 直前のキャンバスを覚える(ウィンドウ・フォーカス・配置が変わるたび)
+  const [layoutTick, setLayoutTick] = useState(0);
+  const onLayoutChange = useCallback(() => setLayoutTick((t) => t + 1), []);
+  useEffect(() => {
+    if (!restored.current) return;
+    try {
+      const wins = windows.filter((w) => !w.live);
+      const layout = canvasRun.current?.layout();
+      if (!wins.length) localStorage.removeItem(CANVAS_KEY);
+      else if (layout) localStorage.setItem(CANVAS_KEY, JSON.stringify({ set: buildSet(wins, layout, focused), ids: wins.map((w) => w.id) } satisfies SavedCanvas));
+    } catch {
+      // 覚えられない環境(プライベートウィンドウなど)では、自動の復元をしない
+    }
+  }, [windows, focused, layoutTick]);
+
   useEffect(() => {
     events.start();
     api.info().then(
@@ -178,11 +282,12 @@ export function App() {
         startDirRef.current = info.home;
         setRoot(info.root);
         setHomeRequest((r) => r ?? { path: homeDir.current ?? info.home, seq: seq.current++ });
+        void restoreCanvas();
       },
       (e: unknown) => setMessage(String(e)),
     );
     return () => events.close();
-  }, [events]);
+  }, [events, restoreCanvas]);
 
   const open = useCallback(
     (files: Omit<Win, 'id'>[]) => {
@@ -467,6 +572,7 @@ export function App() {
           onFollow={setFollow}
           runRef={homeRun}
           onError={onError}
+          onDropOutside={onDropOutside}
         />
       </div>
       <div className="screen" hidden={screen !== 'canvas'}>
@@ -506,6 +612,23 @@ export function App() {
           onOpenDir={openDir}
           onPathChange={onPathChange}
           onVisit={onVisit}
+          onRename={onRename}
+          onCompareMode={onCompareMode}
+          onExportSet={exportSet}
+          onImportSet={() => setInput.current?.click()}
+          onLayoutChange={onLayoutChange}
+        />
+        <input
+          ref={setInput}
+          type="file"
+          accept=".json,application/json"
+          hidden
+          data-testid="set-input"
+          onChange={(e) => {
+            const f = e.currentTarget.files?.[0];
+            e.currentTarget.value = '';
+            if (f) void importFile(f);
+          }}
         />
       </div>
       {historyOpen && started && <HistoryWindow onOpen={open} onClose={() => setHistoryOpen(false)} onError={onError} />}

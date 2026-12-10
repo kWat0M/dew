@@ -27,6 +27,10 @@ type Props = FrameProps & {
   onHasAudio: (id: number, has: boolean) => void;
   api: Ref<PlayerApi | null>;
   onError: (m: string) => void;
+  /** 始めの表示(ウィンドウのセットから戻すとき) */
+  initialMode?: CompareMode;
+  /** 表示を変えた(ウィンドウのセットに入れる) */
+  onModeChange?: (mode: CompareMode) => void;
 };
 
 /** `w`×`h` の中に、縦横比 `aspect` を保って収まる中央の矩形 */
@@ -91,12 +95,17 @@ function MemberMedia(p: {
   );
 }
 
-export function CompareWindow({ api: apiRef, onHasAudio, id, ...p }: Props) {
+export function CompareWindow({ api: apiRef, onHasAudio, id, initialMode, onModeChange, ...p }: Props) {
   const stage = useRef<HTMLDivElement>(null);
   const win = useRef<HTMLElement>(null);
   const videos = useRef(new Map<number, HTMLVideoElement>());
   const [videoCount, setVideoCount] = useState(0);
-  const [mode, setMode] = useState<CompareMode>('side');
+  const [mode, setMode] = useState<CompareMode>(initialMode ?? 'side');
+  const modeChange = useRef(onModeChange);
+  useEffect(() => {
+    modeChange.current = onModeChange;
+  });
+  useEffect(() => modeChange.current?.(mode), [mode]);
   const [split, setSplit] = useState(0.5);
   const [size, setSize] = useState({ w: 0, h: 0 });
   const [aspects, setAspects] = useState<number[]>([]);
@@ -280,7 +289,7 @@ export function CompareWindow({ api: apiRef, onHasAudio, id, ...p }: Props) {
         </div>
         {mode !== 'side' && n > 2 && <span className="muted">{ja.comparePair(names[0]!, names[1]!)}</span>}
       </div>
-      <div ref={stage} className={`cmp-stage ${mode}`} data-testid="compare-stage" onDoubleClick={togglePlay}>
+      <div ref={stage} className={`cmp-stage ${mode}`} data-testid="compare-stage" data-capture="media" onDoubleClick={togglePlay}>
         {p.members.map((m, i) => (
           <MemberMedia
             key={m.path + i}

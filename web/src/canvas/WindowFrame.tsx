@@ -8,7 +8,11 @@ import type { Rect } from './layout';
 
 /** キャンバスが渡す、配置と枠の操作 */
 export type FrameProps = {
+  /** ウィンドウの ID(画像にするときに、キャンバスがこのウィンドウを探すのに使う) */
+  winId: number;
   number: number;
+  /** 付けた名前(20.1)。あればファイル名などの代わりに出す */
+  title?: string;
   rect: Rect;
   focused: boolean;
   /** 操作モード(ウィンドウの中をキーで操作する。5.1)。枠の色を変える */
@@ -71,6 +75,7 @@ export function WindowFrame({ sectionRef, ...p }: Props) {
   };
   const stop = (e: React.SyntheticEvent) => e.stopPropagation();
   const compact = useCompact();
+  const shownName = p.title || p.name;
 
   return (
     <section
@@ -79,10 +84,11 @@ export function WindowFrame({ sectionRef, ...p }: Props) {
       style={{ left: p.rect.x, top: p.rect.y, width: p.rect.w, height: p.rect.h }}
       hidden={p.minimized}
       data-testid={p.testId}
+      data-win={p.winId}
       data-focused={p.focused}
       data-op={p.opMode}
       data-selected={p.selected}
-      aria-label={p.name}
+      aria-label={shownName}
       // タイトルバーを押したらフォーカスだけ、本体を押したら操作モードに入る(5.1)
       onPointerDown={(e) => ((e.target as HTMLElement).closest('.window-title') ? p.onFocus() : p.onActivate())}
     >
@@ -96,7 +102,9 @@ export function WindowFrame({ sectionRef, ...p }: Props) {
         )}
         <span className="window-number">{p.number}</span>
         <Icon name={p.icon} size={18} />
-        <span className="window-name">{p.name}</span>
+        <span className="window-name" title={p.title ? p.name : undefined}>
+          {shownName}
+        </span>
         <span className="title-controls" onPointerDown={stop} onDoubleClick={stop}>
           {p.titleButtons}
           {!compact && (

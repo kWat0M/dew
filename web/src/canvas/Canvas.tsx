@@ -11,7 +11,7 @@ import { isLeaveKey, KeySequence } from '../keys';
 import { useCompact } from '../useCompact';
 import { useKeys } from '../useKeys';
 import { cascade, neighbor, tile, type Dir, type Rect } from './layout';
-import { CompareWindow, type Member } from './CompareWindow';
+import { CompareWindow, type CompareMode, type Member } from './CompareWindow';
 import { LiveAudioMix, useLiveSound } from './liveAudio';
 import { LiveWindow, type LiveApi, type LiveInfo } from './LiveWindow';
 import { Dialog } from '../ui/Dialog';
@@ -22,13 +22,21 @@ import type { CsvAction } from '../csv/keys';
 import type { Events } from '../api/events';
 import { SyncGroup } from './sync';
 import type { HintMode, OpWindow } from './op';
+import type { CanvasLayout } from './sets';
+import { captureCanvas, captureWindow, copyPng, pngName, saveBlob, toBlob } from './snapshot';
 import './Canvas.css';
 
 /**
  * キャンバスのウィンドウ。members があれば比較ウィンドウ、media が markdown ならドキュメントウィンドウ。
- * doc はドキュメントウィンドウで今出している文書が、ウィンドウ内で何番目に移った先か(ブラウザの履歴が決める。4.5)
+ * doc はドキュメントウィンドウで今出している文書が、ウィンドウ内で何番目に移った先か(ブラウザの履歴が決める。4.5)。
+ * title は付けた名前(20.1)、compareMode は比較ウィンドウの表示(ウィンドウのセットに入れる。20.2)
  */
-export type Win = { id: number; path: string; media: MediaKind; members?: Member[]; live?: LiveInfo; doc?: number };
+export type Win = { id: number; path: string; media: MediaKind; members?: Member[]; live?: LiveInfo; doc?: number; title?: string; compareMode?: CompareMode };
+
+/** 名前を付けていないときの名前(ライブはアプリのウィンドウ名、比較はファイル名を並べたもの) */
+export function defaultName(w: Win): string {
+  return w.live ? w.live.title || ja.liveUntitled : w.members ? ja.compareTitle(w.members.map((m) => basename(m.path))) : basename(w.path);
+}
 
 /** 再生のキー(操作モードのウィンドウ、なければ選択中かフォーカス中のウィンドウに効く) */
 type PlayAction =
@@ -45,6 +53,10 @@ export type CanvasRun = {
   doc: (a: DocAction) => void;
   /** フォーカス中の CSV のウィンドウの操作 */
   csv: (a: CsvAction) => void;
+  /** 今の配置(ウィンドウのセットに入れる。自由配置の位置と大きさはキャンバスに対する割合) */
+  layout: () => CanvasLayout;
+  /** セットを読み込んだときに配置を戻す */
+  setLayout: (l: CanvasLayout) => void;
 };
 
 export type NormalAction =
@@ -52,13 +64,15 @@ export type NormalAction =
   | { do: 'focusDir'; dir: Dir } | { do: 'operate' }
   | { do: 'maximize' } | { do: 'minimize' } | { do: 'all' } | { do: 'home' } | { do: 'select' } | { do: 'help' } | { do: 'history' }
   | { do: 'windowMode' } | { do: 'sync' } | { do: 'autoHideBar' } | { do: 'compareMode' } | { do: 'globalMute' } | { do: 'input' } | { do: 'sendText' }
-  | { do: 'record' } | { do: 'live' } | { do: 'escape' };
+  | { do: 'record' } | { do: 'live' } | { do: 'escape' }
+  | { do: 'rename' } | { do: 'snap'; all: boolean; save: boolean } | { do: 'exportSet' } | { do: 'importSet' };
 
 /** ウィンドウ操作モードのキー */
 export type WindowAction =
   | { do: 'focusN'; n: number } | { do: 'focusDir'; dir: Dir } | { do: 'moveDir'; dir: Dir }
   | { do: 'select' } | { do: 'selectAll' } | { do: 'grow'; f: number } | { do: 'equalize' } | { do: 'layout' }
-  | { do: 'minimize' } | { do: 'maximize' } | { do: 'only' } | { do: 'close' } | { do: 'closeAll' } | { do: 'fitApp' } | { do: 'exit' };
+  | { do: 'minimize' } | { do: 'maximize' } | { do: 'only' } | { do: 'close' } | { do: 'closeAll' } | { do: 'fitApp' } | { do: 'exit' }
+  | { do: 'rename' };
 
 /**
  * キャンバスのノーマルモードのキー(5.3)。hjkl でウィンドウを選び、i / Enter で操作モードに入る。
@@ -70,6 +84,8 @@ export const normal: Record<string, NormalAction> = {
   i: { do: 'operate' }, Enter: { do: 'operate' }, ' ': { do: 'select' },
   f: { do: 'maximize' }, m: { do: 'minimize' }, K: { do: 'all' }, Tab: { do: 'home' }, '?': { do: 'help' },
   w: { do: 'windowMode' }, r: { do: 'history' }, s: { do: 'autoHideBar' }, S: { do: 'sync' }, M: { do: 'globalMute' }, R: { do: 'record' },
+  n: { do: 'rename' }, y: { do: 'snap', all: false, save: false }, Y: { do: 'snap', all: true, save: false },
+  p: { do: 'snap', all: false, save: true }, P: { do: 'snap', all: true, save: true }, E: { do: 'exportSet' }, O: { do: 'importSet' },
   Escape: { do: 'escape' }, 'C-[': { do: 'escape' },
 };
 
@@ -103,7 +119,7 @@ export const windowKeys: Record<string, WindowAction> = {
   H: { do: 'moveDir', dir: 'h' }, J: { do: 'moveDir', dir: 'j' }, K: { do: 'moveDir', dir: 'k' }, L: { do: 'moveDir', dir: 'l' },
   ' ': { do: 'select' }, a: { do: 'selectAll' },
   '+': { do: 'grow', f: 1.1 }, '-': { do: 'grow', f: 1 / 1.1 }, '=': { do: 'equalize' }, t: { do: 'layout' },
-  m: { do: 'minimize' }, f: { do: 'maximize' }, o: { do: 'only' }, x: { do: 'close' }, X: { do: 'closeAll' }, r: { do: 'fitApp' },
+  m: { do: 'minimize' }, f: { do: 'maximize' }, o: { do: 'only' }, x: { do: 'close' }, X: { do: 'closeAll' }, r: { do: 'fitApp' }, n: { do: 'rename' },
   q: { do: 'exit' }, Escape: { do: 'exit' }, 'C-[': { do: 'exit' },
 };
 for (let n = 1; n <= 9; n++) windowKeys[String(n)] = { do: 'focusN', n };
@@ -153,6 +169,12 @@ export const canvasCommands: CommandDef<NormalAction>[] = [
   { id: { do: 'all' }, key: 'K', label: '全ウィンドウ再生 / 停止' },
   { id: { do: 'globalMute' }, key: 'M', label: '全体のミュート' }, { id: { do: 'sync' }, key: 'S', label: '同期再生' },
   { id: { do: 'autoHideBar' }, key: 's', label: '上部のバーを隠す / 出す' },
+  { id: { do: 'rename' }, key: 'n', label: 'ウィンドウの名前を変える' },
+  { id: { do: 'snap', all: false, save: false }, key: 'y', label: 'ウィンドウを画像としてコピー' },
+  { id: { do: 'snap', all: true, save: false }, key: 'Y', label: 'キャンバス全体を画像としてコピー' },
+  { id: { do: 'snap', all: false, save: true }, key: 'p', label: 'ウィンドウを PNG で保存' },
+  { id: { do: 'snap', all: true, save: true }, key: 'P', label: 'キャンバス全体を PNG で保存' },
+  { id: { do: 'exportSet' }, key: 'E', label: 'ウィンドウのセットを書き出す' }, { id: { do: 'importSet' }, key: 'O', label: 'ウィンドウのセットを読み込む' },
   { id: { do: 'input' }, key: 'i', label: '入力モード(ライブ)' }, { id: { do: 'sendText' }, key: 'I', label: '文字列を送る(ライブ)' },
   { id: { do: 'record' }, key: 'R', label: '録画の開始 / 停止(ライブ)' }, { id: { do: 'live' }, key: 'G', label: 'ライブへ戻る(巻き戻し中)' },
 ];
@@ -167,6 +189,7 @@ export const windowCommands: CommandDef<WindowAction>[] = [
   { id: { do: 'minimize' }, key: 'w m', label: '最小化' }, { id: { do: 'maximize' }, key: 'w f', label: '最大化 / 元に戻す' },
   { id: { do: 'only' }, key: 'w o', label: 'ほかを閉じる' }, { id: { do: 'close' }, key: 'w x', label: 'ウィンドウを閉じる' },
   { id: { do: 'closeAll' }, key: 'w X', label: '全部閉じる' }, { id: { do: 'fitApp' }, key: 'w r', label: 'アプリの大きさを合わせる(ライブ)' },
+  { id: { do: 'rename' }, key: 'w n', label: '名前を変える' },
 ];
 
 /** 操作パネルの上に出す、画面にボタンがない操作 */
@@ -183,7 +206,7 @@ export const quickPlayCommands: CommandDef<NormalAction>[] = [
 export const windowHelp: [string, string][] = [
   ['1–9', ja.wFocusN], ['h/j/k/l', ja.wFocusDir], ['H/J/K/L', ja.wMoveDir], ['Space', ja.wSelect], ['a', ja.wSelectAll],
   ['+ / -', `${ja.wGrow} / ${ja.wShrink}`], ['=', ja.wEqualize], ['t', ja.wLayout], ['m', ja.minimize], ['f', ja.wMaximize],
-  ['o', ja.wOnly], ['x', ja.wClose], ['X', ja.wCloseAll], ['r', ja.wFitApp], ['q', ja.windowModeExit],
+  ['n', ja.wRename], ['o', ja.wOnly], ['x', ja.wClose], ['X', ja.wCloseAll], ['r', ja.wFitApp], ['q', ja.windowModeExit],
 ];
 
 type Props = {
@@ -231,6 +254,15 @@ type Props = {
   onPathChange: (id: number, path: string) => void;
   /** ドキュメントウィンドウの中でリンクから移った(index はウィンドウ内で何番目の文書か) */
   onVisit: (id: number, index: number) => void;
+  /** 名前を付けた(空なら元の名前に戻す。20.1) */
+  onRename: (id: number, title: string) => void;
+  /** 比較ウィンドウの表示を変えた */
+  onCompareMode: (id: number, mode: CompareMode) => void;
+  /** ウィンドウのセットの書き出し・読み込み(20.2) */
+  onExportSet: () => void;
+  onImportSet: () => void;
+  /** 配置が変わった(自動の復元のために覚え直す) */
+  onLayoutChange: () => void;
 };
 
 export function Canvas(p: Props) {
@@ -291,6 +323,17 @@ export function Canvas(p: Props) {
   const opWins = useRef(new Map<number, OpWindow>());
   /** I の送信用の入力欄 */
   const [textBox, setTextBox] = useState<string | null>(null);
+  /** 戻すのを待っている自由配置の位置(割合) */
+  const pendingRects = useRef<Map<number, Rect> | null>(null);
+  const [layoutTick, setLayoutTick] = useState(0);
+  useEffect(() => {
+    const rects = pendingRects.current;
+    if (!rects || !area.current?.clientWidth) return;
+    pendingRects.current = null;
+    setFree(new Map([...rects].map(([id, r]) => [id, { x: r.x * size.w, y: r.y * size.h, w: r.w * size.w, h: r.h * size.h }])));
+  }, [size, layoutTick]);
+  /** 名前を変えているウィンドウと、入力中の名前(20.1) */
+  const [renaming, setRenaming] = useState<{ id: number; value: string } | null>(null);
   const focusedWin = ws.find((w) => w.id === p.focused);
   const focusedLive = focusedWin?.live && !focusedWin.live.ended ? focusedWin : undefined;
   const lead = opIds.length ? ws.find((w) => w.id === opIds[0]) : undefined;
@@ -583,6 +626,10 @@ export function Canvas(p: Props) {
       case 'live': return targets().forEach((t) => (t as LiveApi).goLive?.());
       case 'compareMode': return focusedApi()?.cycleMode?.();
       case 'escape': return exitOp();
+      case 'rename': return runWindow(a);
+      case 'snap': return void snap(a.all, a.save);
+      case 'exportSet': return p.onExportSet();
+      case 'importSet': return p.onImportSet();
       default:
         return runPlay(a);
     }
@@ -637,8 +684,68 @@ export function Canvas(p: Props) {
         return (apis.current.get(focusedLive.id) as LiveApi | null | undefined)?.fitApp?.();
       }
       case 'exit': return setWindowMode(false);
+      case 'rename': {
+        const w = focusedWin;
+        if (!w) return p.onMessage(ja.snapNoWindow);
+        setWindowMode(false);
+        return setRenaming({ id: w.id, value: w.title ?? defaultName(w) });
+      }
     }
   };
+
+  /**
+   * 画像のコピー・保存(20.3)。all ならキャンバス全体、でなければフォーカス中のウィンドウ。
+   * コピーは、画像を作り終える前にクリップボードへ渡す(押したキーの許可が切れないように)
+   */
+  const snap = async (all: boolean, save: boolean) => {
+    const root = area.current;
+    const w = focusedWin;
+    if (!root || (all ? !shown.length : !w)) return p.onMessage(ja.snapNoWindow);
+    const section = w ? root.querySelector<HTMLElement>(`section[data-win="${w.id}"]`) : null;
+    const name = all ? 'dew-canvas' : w!.title || defaultName(w!);
+    const blob = (all ? captureCanvas(root) : section ? captureWindow(section) : Promise.resolve(null)).then((c) => {
+      if (!c) throw new Error(ja.snapNothing);
+      return toBlob(c);
+    });
+    try {
+      if (save) {
+        const file = pngName(name);
+        saveBlob(await blob, file);
+        return p.onMessage(ja.snapSaved(file));
+      }
+      await copyPng(blob);
+      p.onMessage(all ? ja.snapCanvasCopied : ja.snapCopied(name));
+    } catch (e) {
+      const m = e instanceof Error ? e.message : String(e);
+      p.onMessage(m === ja.snapNothing ? m : ja.snapFailed(m));
+    }
+  };
+
+  /** 今の配置。自由配置の位置と大きさは、キャンバスの大きさに対する割合にする(画面の大きさが違っても戻せるように) */
+  const layout = (): CanvasLayout => ({
+    mode,
+    rects: new Map(
+      mode === 'free'
+        ? shown.map((w) => {
+            const r = free.get(w.id) ?? rectOf.get(w.id) ?? full;
+            return [w.id, { x: r.x / size.w, y: r.y / size.h, w: r.w / size.w, h: r.h / size.h }] as const;
+          })
+        : [],
+    ),
+    minimized: new Set(minimized),
+    maximized,
+  });
+  const setLayout = (l: CanvasLayout) => {
+    setMode(l.mode);
+    setMinimized(new Set(l.minimized));
+    setMaximized(l.maximized);
+    // 隠れている間(Home にいるとき)は大きさが分からないので、出たときに位置を戻す
+    pendingRects.current = l.rects;
+    if (area.current?.clientWidth) setLayoutTick((t) => t + 1);
+  };
+  // 配置が変わったら知らせる(自動の復元のために覚え直してもらう)
+  const { onLayoutChange } = p;
+  useEffect(() => onLayoutChange(), [mode, free, minimized, maximized, onLayoutChange]);
 
   /** 並び順で `a` と `b` を入れ替える(番号も変わる) */
   const swap = (a: number, b: number) => {
@@ -685,6 +792,8 @@ export function Canvas(p: Props) {
     pauseAll: () => apis.current.forEach((a, id) => !ws.find((w) => w.id === id)?.live && a?.setPlaying(false)),
     doc: (a) => p.focused !== null && docRuns.current.get(p.focused)?.(a),
     csv: (a) => p.focused !== null && csvRuns.current.get(p.focused)?.(a),
+    layout,
+    setLayout,
   }));
 
   const windowMap = new KeySequence(windowKeys);
@@ -736,7 +845,7 @@ export function Canvas(p: Props) {
     if (a === null) return;
     e.preventDefault();
     if (a !== 'pending') runNormal(a);
-  }, p.active && !liveInput && textBox === null);
+  }, p.active && !liveInput && textBox === null && renaming === null);
 
   // ライブの入力モード: ページのキーをすべて受け取り、操作モードのライブウィンドウへ送る。Ctrl+[ で抜ける(5.5。Esc はアプリへ)。
   // 複数のウィンドウへ送るときは、キーの行き先が1つしかないので、ウィンドウごとに「押して離す」を送る(押しっぱなしは送れない)
@@ -810,7 +919,7 @@ export function Canvas(p: Props) {
               }}
             >
               <span className="chip-number">{i + 1}</span>
-              {w.live ? w.live.title || ja.liveUntitled : w.members ? ja.compareTitle(w.members.map((m) => basename(m.path))) : basename(w.path)}
+              {w.title || defaultName(w)}
             </button>
           ))}
         </div>
@@ -890,6 +999,8 @@ export function Canvas(p: Props) {
         {ws.map((w, i) => {
           // 枠と配置は1ファイルのウィンドウと比較ウィンドウで共通
           const frame = {
+            winId: w.id,
+            title: w.title,
             number: i + 1,
             rect: compact ? full : (rectOf.get(w.id) ?? full),
             focused: w.id === p.focused,
@@ -977,7 +1088,18 @@ export function Canvas(p: Props) {
               />
             );
           return w.members ? (
-            <CompareWindow key={w.id} {...frame} id={w.id} members={w.members} audible={audible} onHasAudio={onHasAudio} api={register} onError={p.onError} />
+            <CompareWindow
+              key={w.id}
+              {...frame}
+              id={w.id}
+              members={w.members}
+              initialMode={w.compareMode}
+              onModeChange={(m) => p.onCompareMode(w.id, m)}
+              audible={audible}
+              onHasAudio={onHasAudio}
+              api={register}
+              onError={p.onError}
+            />
           ) : (
             <PlayerWindow key={w.id} {...frame} id={w.id} path={w.path} media={w.media} audible={audible} onHasAudio={onHasAudio} api={register} />
           );
@@ -1015,6 +1137,28 @@ export function Canvas(p: Props) {
               }
             }}
           />
+        </Dialog>
+      )}
+      {renaming && (
+        <Dialog title={ja.renameTitle} onClose={() => setRenaming(null)}>
+          <input
+            className="filter"
+            autoFocus
+            aria-label={ja.renameTitle}
+            value={renaming.value}
+            placeholder={ja.renameHint}
+            onFocus={(e) => e.currentTarget.select()}
+            onChange={(e) => setRenaming({ ...renaming, value: e.target.value })}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                const w = ws.find((x) => x.id === renaming.id);
+                // 元の名前と同じなら付けない(元の名前に戻す)
+                if (w) p.onRename(w.id, renaming.value.trim() === defaultName(w) ? '' : renaming.value.trim());
+                setRenaming(null);
+              }
+            }}
+          />
+          <p>{ja.renameHint}</p>
         </Dialog>
       )}
       {p.hints && !compact && (
