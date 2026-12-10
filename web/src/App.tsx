@@ -199,6 +199,8 @@ export function App() {
 
   // 保存先を選ぶ画面(20.4): キャンバスの画像とウィンドウのセットを、このパソコンかサーバー側に保存する。前回の保存先を覚えておく
   type SaveRequest = { blob: Blob; name: string; title: string; done: (where: string) => string };
+  /** キャンバスの同期再生と配置(操作パネルの設定に出す。21.1) */
+  const [canvasView, setCanvasView] = useState({ synced: false, free: false });
   const [saveReq, setSaveReq] = useState<(SaveRequest & { where: SaveWhere; dir: string }) | null>(null);
   const saveTo = async (t: SaveTarget): Promise<string | null> => {
     const req = saveReq;
@@ -571,6 +573,23 @@ export function App() {
         ]
       : [
           { label: ja.autoHideBar, checked: settings.autoHideBar, onChange: (v: boolean) => updateSettings({ autoHideBar: v }) },
+          // 押した値をすぐ出す(キャンバスからの知らせは描いたあとに届くので、それまで元の値に戻って見えないように)
+          {
+            label: ja.syncPlay,
+            checked: canvasView.synced,
+            onChange: (v: boolean) => {
+              setCanvasView((x) => ({ ...x, synced: v }));
+              canvasRun.current?.normal({ do: 'sync' });
+            },
+          },
+          {
+            label: ja.freeLayout,
+            checked: canvasView.free,
+            onChange: (v: boolean) => {
+              setCanvasView((x) => ({ ...x, free: v }));
+              canvasRun.current?.window({ do: 'layout' });
+            },
+          },
           { label: ja.syncAudio, checked: settings.syncAudio, onChange: (v: boolean) => updateSettings({ syncAudio: v }) },
         ]),
   ];
@@ -704,6 +723,7 @@ export function App() {
           onSave={onSaveImage}
           onImportSet={askOpen}
           onLayoutChange={onLayoutChange}
+          onView={setCanvasView}
         />
         <input
           ref={setInput}

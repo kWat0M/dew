@@ -146,19 +146,28 @@ test('タイル配置でタイトルバーをドラッグすると並び順と�
   await page.mouse.up();
   await expect(taskbar(page)).toHaveText([/1.*mp4v\.mp4/, /2.*image\.jpg/, /3.*image\.png/, /4.*h264_aac\.mp4/]);
 
-  // 配置の切替はボタンでもできる
-  await page.getByRole('button', { name: 'タイル配置' }).click();
-  await expect(page.getByRole('button', { name: '自由配置' })).toBeVisible();
+  // 配置の切替は操作パネルの設定のチェックボックスでもできる(21.1)
+  await page.getByRole('button', { name: '設定 / 操作パネル' }).click();
+  const free = page.getByTestId('ops-panel').getByRole('checkbox', { name: /^自由配置/ });
+  await expect(free).not.toBeChecked();
+  await free.check();
+  await expect(page.getByTestId('canvas-area')).toHaveClass(/free/);
+  const sync = page.getByTestId('ops-panel').getByRole('checkbox', { name: /^同期再生\(/ });
+  await sync.check();
+  await expect(page.getByTestId('sync-indicator')).toBeVisible();
+  await sync.uncheck();
+  await expect(page.getByTestId('sync-indicator')).toBeHidden();
 });
 
-test('キャンバスのバーの並び: 全体ミュート・同期・配置・履歴・キー一覧・操作パネル・停止', async ({ page, dew }) => {
+test('キャンバスのバーの並び: 全体ミュート・スライド・スクリーンショット・履歴・キー一覧・操作パネル・停止(同期・配置のボタンはない)', async ({ page, dew }) => {
   await start(page, dew);
   await openFour(page);
   const bar = page.locator('.canvas-bar');
   const x = async (name: string) => (await bar.getByRole('button', { name, exact: true }).boundingBox())!.x;
-  const order = ['ミュートを解除', '同期再生', 'タイル配置', '履歴', 'キー一覧', '設定 / 操作パネル', 'サーバを停止'];
+  const order = ['ミュートを解除', 'スクリーンショット', '履歴', 'キー一覧', '設定 / 操作パネル', 'サーバを停止'];
   const xs = await Promise.all(order.map(x));
   expect([...xs].sort((a, b) => a - b)).toEqual(xs);
+  for (const name of ['同期再生', 'タイル配置', '自由配置']) await expect(bar.getByRole('button', { name })).toHaveCount(0);
 });
 
 // CSV の見出し・行番号は前に貼り付く(z-index)。ウィンドウの中だけで重なり、最大化した隣のウィンドウの上に残らない

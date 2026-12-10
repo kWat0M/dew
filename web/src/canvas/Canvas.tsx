@@ -85,7 +85,7 @@ export const normal: Record<string, NormalAction> = {
   ArrowLeft: { do: 'focusDir', dir: 'h' }, ArrowDown: { do: 'focusDir', dir: 'j' }, ArrowUp: { do: 'focusDir', dir: 'k' }, ArrowRight: { do: 'focusDir', dir: 'l' },
   i: { do: 'operate' }, Enter: { do: 'operate' }, ' ': { do: 'select' },
   f: { do: 'maximize' }, m: { do: 'minimize' }, K: { do: 'all' }, Tab: { do: 'home' }, '?': { do: 'help' },
-  w: { do: 'windowMode' }, r: { do: 'history' }, s: { do: 'autoHideBar' }, S: { do: 'sync' }, M: { do: 'globalMute' }, R: { do: 'record' },
+  w: { do: 'windowMode' }, r: { do: 'history' }, s: { do: 'autoHideBar' }, M: { do: 'globalMute' }, R: { do: 'record' },
   y: { do: 'copyWindow' }, p: { do: 'shot' },
   Escape: { do: 'escape' }, 'C-[': { do: 'escape' },
 };
@@ -169,7 +169,7 @@ export const canvasCommands: CommandDef<NormalAction>[] = [
   { id: { do: 'maximize' }, key: 'f', label: 'ウィンドウ最大化' }, { id: { do: 'minimize' }, key: 'm', label: 'ウィンドウ最小化' },
   { id: { do: 'windowMode' }, key: 'w', label: 'ウィンドウ操作モード' },
   { id: { do: 'all' }, key: 'K', label: '全ウィンドウ再生 / 停止' },
-  { id: { do: 'globalMute' }, key: 'M', label: '全体のミュート' }, { id: { do: 'sync' }, key: 'S', label: '同期再生' },
+  { id: { do: 'globalMute' }, key: 'M', label: '全体のミュート' }, { id: { do: 'sync' }, key: '', label: '同期再生' },
   { id: { do: 'autoHideBar' }, key: 's', label: '上部のバーを隠す / 出す' },
   { id: { do: 'copyWindow' }, key: 'y', label: 'ウィンドウ全体を画像としてコピー' },
   { id: { do: 'shot' }, key: 'p', label: 'スクリーンショットモード(画像の保存・コピー)' },
@@ -284,6 +284,8 @@ type Props = {
   onImportSet: () => void;
   /** 配置が変わった(自動の復元のために覚え直す) */
   onLayoutChange: () => void;
+  /** 同期再生と配置(操作パネルの設定のチェックボックスに出す。21.1) */
+  onView: (v: { synced: boolean; free: boolean }) => void;
 };
 
 export function Canvas(p: Props) {
@@ -418,7 +420,6 @@ export function Canvas(p: Props) {
       const focusedWin = ws.find((w) => w.id === p.focused);
       const now: Record<string, string> = {
         ...(hideBar && { s: ja.hintBarShow }),
-        ...(synced && { S: ja.hintSyncOff }),
         ...(p.globalMuted && { M: ja.hintUnmute }),
         ...(p.focused !== null && maximized === p.focused && { f: ja.hintRestore }),
         ...(focusedWin?.live?.recording && { R: ja.hintRecordStop }),
@@ -1074,8 +1075,9 @@ export function Canvas(p: Props) {
     if (area.current?.clientWidth) setLayoutTick((t) => t + 1);
   };
   // 配置が変わったら知らせる(自動の復元のために覚え直してもらう)
-  const { onLayoutChange } = p;
+  const { onLayoutChange, onView } = p;
   useEffect(() => onLayoutChange(), [mode, free, minimized, maximized, onLayoutChange]);
+  useEffect(() => onView({ synced, free: mode === 'free' }), [synced, mode, onView]);
 
   /** 並び順で `a` と `b` を入れ替える(番号も変わる) */
   const swap = (a: number, b: number) => {
@@ -1292,7 +1294,7 @@ export function Canvas(p: Props) {
             {ja.syncing}
           </span>
         )}
-        {/* 右側の並び: 全体のミュート → 同期 → 配置 → 履歴 → キー一覧 → 操作パネル → 停止 */}
+        {/* 右側の並び: 全体のミュート → スライドモード → スクリーンショット → 履歴 → キー一覧 → 操作パネル → 停止(21.1)。同期と配置は操作パネルの設定 */}
         {/* 全体のミュート。キャンバスに入った直後は、音声のある動画があれば文字でも知らせる */}
         <button
           type="button"
@@ -1306,29 +1308,6 @@ export function Canvas(p: Props) {
           <Icon name={p.globalMuted ? 'volumeOff' : 'volume'} />
           {p.globalMuted && p.muteLabel && hasAudio && <span>{ja.globalUnmute}</span>}
         </button>
-        {ws.length > 1 && !compact && (
-          <button
-            type="button"
-            className={`icon-button${synced ? ' toggled' : ''}`}
-            title={ja.syncKey}
-            aria-label={ja.sync}
-            aria-pressed={synced}
-            onClick={() => setSynced((s) => !s)}
-          >
-            <Icon name="sync" />
-          </button>
-        )}
-        {ws.length > 1 && !compact && (
-          <button
-            type="button"
-            className="text-button with-icon"
-            title={ja.wLayout}
-            onClick={toggleLayout}
-          >
-            <Icon name={mode === 'tile' ? 'tile' : 'free'} size={18} />
-            {mode === 'tile' ? ja.layoutTile : ja.layoutFree}
-          </button>
-        )}
         <Toolbar
           {...p.toolbar}
           lead={
