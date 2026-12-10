@@ -230,3 +230,62 @@ test('marp: true の Markdown をページに分けて描き、h / l で送る',
   await page.keyboard.press('+');
   await expect.poll(size).toBeGreaterThan(before);
 });
+
+// 21.4: スライドモード。バーとタイトルバーを隠し、→ / PageDown / Space で送る。スライド用 Markdown と PDF は中のページも送る。端で止まる
+test('S のスライドモードで、ウィンドウ・スライドのページ・PDF のページを順に送る', async ({ page, dew }) => {
+  writeFileSync(join(dew.root, 'deck.md'), ['---', 'marp: true', '---', '# S1', '---', '# S2'].join('\n'));
+  writeFileSync(join(dew.root, 'deck.pdf'), makePdf(['P1', 'P2']));
+  await start(page, dew);
+  await page.keyboard.press('Escape');
+  for (const name of ['image.png', 'deck.md', 'deck.pdf']) {
+    dew.run([join(dew.root, name)]);
+    await expect(win(page, name)).toBeVisible();
+  }
+  await press(page, 'Escape', 'w', '1', 'q');
+  await press(page, 'S');
+  const canvas = page.getByTestId('canvas');
+  await expect(canvas).toHaveClass(/slide-mode/);
+  await expect(page.locator('.canvas-bar')).toBeHidden();
+  await expect(win(page, 'image.png').getByTestId('window-title')).toBeHidden();
+  await expect(win(page, 'image.png')).toHaveClass(/maximized/);
+  const slideFrame = win(page, 'deck.md').getByTestId('slide-frame');
+  await press(page, 'ArrowRight');
+  await expect(win(page, 'deck.md')).toHaveClass(/maximized/);
+  await expect(slideFrame).toHaveAttribute('data-page', '1');
+  await press(page, 'PageDown');
+  await expect(slideFrame).toHaveAttribute('data-page', '2');
+  await press(page, ' ');
+  await expect(win(page, 'deck.pdf')).toHaveClass(/maximized/);
+  await expect(win(page, 'deck.pdf').locator('.pdf-page')).toHaveAttribute('data-page', '1');
+  await press(page, 'l');
+  await expect(win(page, 'deck.pdf').locator('.pdf-page')).toHaveAttribute('data-page', '2');
+  // 最後で止まる
+  await press(page, 'ArrowRight');
+  await expect(page.getByRole('status')).toContainText('最後のページです');
+  await expect(win(page, 'deck.pdf').locator('.pdf-page')).toHaveAttribute('data-page', '2');
+  // 戻ると、前のスライドの最後のページから
+  await press(page, 'ArrowLeft', 'PageUp');
+  await expect(win(page, 'deck.md')).toHaveClass(/maximized/);
+  await expect(slideFrame).toHaveAttribute('data-page', '2');
+  // Esc で抜けると、元の表示(最大化していない)に戻る
+  await press(page, 'Escape');
+  await expect(canvas).not.toHaveClass(/slide-mode/);
+  await expect(page.locator('.canvas-bar')).toBeVisible();
+  await expect(win(page, 'deck.md')).not.toHaveClass(/maximized/);
+  // 上部のバーの再生のボタンでも入れる
+  await page.getByRole('button', { name: 'スライドモード' }).click();
+  await expect(canvas).toHaveClass(/slide-mode/);
+  await press(page, 'q');
+  await expect(canvas).not.toHaveClass(/slide-mode/);
+});
+
+// グループを出している間に開いたウィンドウは隠れない
+test('グループを出している間に新しく開いたウィンドウは見える', async ({ page, dew }) => {
+  await start(page, dew);
+  await openAll(page, ['image.png', 'image.jpg']);
+  await press(page, 'w', '1', 'g', 'q');
+  await expect(win(page, 'image.jpg')).toBeHidden();
+  dew.run([join(dew.root, 'h264_aac.mp4')]);
+  await expect(win(page, 'h264_aac.mp4')).toBeVisible();
+  await expect(win(page, 'image.jpg')).toBeVisible();
+});

@@ -10,6 +10,7 @@ import { Icon } from '../icons';
 import { isLeaveKey, KeySequence } from '../keys';
 import { useCompact } from '../useCompact';
 import { useKeys } from '../useKeys';
+import { useStable } from '../useStable';
 import { cascade, neighbor, tile, type Dir, type Rect } from './layout';
 import { CompareWindow, type CompareMode, type Member } from './CompareWindow';
 import { LiveAudioMix, useLiveSound } from './liveAudio';
@@ -74,7 +75,7 @@ export type NormalAction =
   | { do: 'windowMode' } | { do: 'sync' } | { do: 'autoHideBar' } | { do: 'compareMode' } | { do: 'globalMute' } | { do: 'input' } | { do: 'sendText' }
   | { do: 'record' } | { do: 'live' } | { do: 'escape' }
   | { do: 'copyWindow' } | { do: 'shot' }
-  | { do: 'page'; dir: 1 | -1 } | { do: 'winZoom'; f: number };
+  | { do: 'page'; dir: 1 | -1 } | { do: 'winZoom'; f: number } | { do: 'slide' };
 
 /** ウィンドウ操作モードのキー */
 export type WindowAction =
@@ -95,7 +96,7 @@ export const normal: Record<string, NormalAction> = {
   f: { do: 'maximize' }, m: { do: 'minimize' }, K: { do: 'all' }, Tab: { do: 'home' }, '?': { do: 'help' },
   w: { do: 'windowMode' }, r: { do: 'history' }, s: { do: 'autoHideBar' }, M: { do: 'globalMute' }, R: { do: 'record' },
   y: { do: 'copyWindow' }, p: { do: 'shot' },
-  H: { do: 'page', dir: -1 }, L: { do: 'page', dir: 1 }, '+': { do: 'winZoom', f: 1.1 }, '-': { do: 'winZoom', f: 1 / 1.1 }, '=': { do: 'winZoom', f: 0 },
+  H: { do: 'page', dir: -1 }, L: { do: 'page', dir: 1 }, S: { do: 'slide' }, '+': { do: 'winZoom', f: 1.1 }, '-': { do: 'winZoom', f: 1 / 1.1 }, '=': { do: 'winZoom', f: 0 },
   Escape: { do: 'escape' }, 'C-[': { do: 'escape' },
 };
 
@@ -186,6 +187,7 @@ export const canvasCommands: CommandDef<NormalAction>[] = [
   { id: { do: 'page', dir: -1 }, key: 'H', label: '前のページ' }, { id: { do: 'page', dir: 1 }, key: 'L', label: '次のページ' },
   { id: { do: 'winZoom', f: 1.1 }, key: '+', label: 'ウィンドウの表示倍率を拡大' }, { id: { do: 'winZoom', f: 1 / 1.1 }, key: '-', label: 'ウィンドウの表示倍率を縮小' },
   { id: { do: 'winZoom', f: 0 }, key: '=', label: 'ウィンドウの表示倍率を元に戻す' },
+  { id: { do: 'slide' }, key: 'S', label: 'スライドモード' },
   { id: { do: 'input' }, key: 'i', label: '入力モード(ライブ)' }, { id: { do: 'sendText' }, key: 'I', label: '文字列を送る(ライブ)' },
   { id: { do: 'record' }, key: 'R', label: '録画の開始 / 停止(ライブ)' }, { id: { do: 'live' }, key: 'G', label: 'ライブへ戻る(巻き戻し中)' },
 ];
@@ -523,6 +525,9 @@ export function Canvas(p: Props) {
     setMinimized(alive);
     if (maximized !== null && !ws.some((w) => w.id === maximized)) setMaximized(null);
     if (stage !== null && !stageGroup) setStage(null);
+    // グループを出している間に開いたウィンドウは、グループの表示を解いて出す(新しく開いたものが隠れないように)
+    const before = new Set(lastIds.split(','));
+    if (stage !== null && ws.some((w) => !before.has(String(w.id)))) setStage(null);
   }
 
   // グループを出している間は、そのウィンドウだけをキャンバス全体にタイルで並べる(最小化していても出す)
@@ -706,6 +711,75 @@ export function Canvas(p: Props) {
     }
     showPage(pages[next]!);
   };
+  // ---- スライドモード(21.4) ----
+  /** スライドモード中なら、入る前の表示(抜けたときに戻す) */
+  const [slide, setSlide] = useState<{ stage: number | null; maximized: number | null; focused: number | null } | null>(null);
+  /** ブラウザの全画面にできたか(全画面を抜けたら、スライドモードも抜ける) */
+  const slideFs = useRef(false);
+  const startSlide = () => {
+    if (!pages.length) return p.onMessage(ja.noPages);
+    exitOp();
+    setWindowMode(false);
+    setSlide({ stage, maximized, focused: p.focused });
+    const cur = currentPage();
+    const item = pages[cur < 0 ? 0 : cur]!;
+    showPage(item);
+    slideFs.current = false;
+    document.documentElement
+      .requestFullscreen?.()
+      .then(() => {
+        slideFs.current = true;
+      })
+      .catch(() => {
+        // 全画面にできなくても、スライドモードは続ける
+      });
+  };
+  const endSlide = () => {
+    if (!slide) return;
+    setSlide(null);
+    leavePage();
+    setStage(slide.stage);
+    setMaximized(slide.maximized);
+    if (slide.focused !== null && ws.some((w) => w.id === slide.focused)) p.onFocus(slide.focused);
+    slideFs.current = false;
+    if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+  };
+  // 全画面を抜けたら(ブラウザの Esc など)、スライドモードも抜ける
+  const onFullscreen = useStable(() => {
+    if (!document.fullscreenElement && slideFs.current) endSlide();
+  });
+  const sliding = slide !== null;
+  useEffect(() => {
+    if (!sliding) return;
+    document.addEventListener('fullscreenchange', onFullscreen);
+    return () => document.removeEventListener('fullscreenchange', onFullscreen);
+  }, [sliding, onFullscreen]);
+  /** 次 / 前へ: ファイルの中のページ(スライド用 Markdown・PDF)を先に送り、端ではページを移る。端のページでは止まる */
+  const slideStep = (dir: 1 | -1) => {
+    const cur = pages[currentPage()];
+    const inner = cur && !cur.group ? pagers.current.get(cur.id) : undefined;
+    if (inner) {
+      const n = inner.page() + dir;
+      if (n >= 0 && n < inner.count()) return inner.go(n);
+    }
+    const i = currentPage();
+    const next = pages[i + dir];
+    if (!next) return p.onMessage(dir > 0 ? ja.lastPage : ja.firstPage);
+    showPage(next);
+    const pager = next.group ? undefined : pagers.current.get(next.id);
+    if (pager) pager.go(dir > 0 ? 0 : pager.count() - 1);
+  };
+  const slideKey = (key: string) => {
+    if (isLeaveKey(key)) return endSlide();
+    if (['L', 'l', 'ArrowRight', 'ArrowDown', ' ', 'PageDown', 'Enter'].includes(key)) return slideStep(1);
+    if (['H', 'h', 'ArrowLeft', 'ArrowUp', 'PageUp', 'Backspace'].includes(key)) return slideStep(-1);
+    if (key === '+' || key === '-' || key === '=') return zoomWindow(key === '+' ? 1.1 : key === '-' ? 1 / 1.1 : 0);
+    // k: 出している動画を再生 / 停止
+    if (key === 'k') {
+      const cur = pages[currentPage()];
+      for (const id of cur?.group ?? (cur ? [cur.id] : [])) apis.current.get(id)?.toggle();
+    }
+  };
   /** グループの名前(付けていなければウィンドウの名前をつないだもの) */
   const groupName = (g: Win) => g.title || g.group!.map((id) => ws.find((w) => w.id === id)).filter((w): w is Win => !!w).map((w) => w.title || defaultName(w)).join(' + ');
   /** グループの名前を変えている間の入力 */
@@ -799,6 +873,7 @@ export function Canvas(p: Props) {
       case 'shot': return startShot();
       case 'page': return turnPage(a.dir);
       case 'winZoom': return zoomWindow(a.f);
+      case 'slide': return startSlide();
       default:
         return runPlay(a);
     }
@@ -1303,6 +1378,11 @@ export function Canvas(p: Props) {
 
   const windowMap = new KeySequence(windowKeys);
   useKeys((k, e) => {
+    // スライドモード: ページ送りと抜けるキーだけ受け付ける(21.4)
+    if (slide) {
+      e.preventDefault();
+      return slideKey(k.key);
+    }
     // スクリーンショットモード: そのモードのキーだけ受け付ける
     if (shot) {
       e.preventDefault();
@@ -1477,7 +1557,7 @@ export function Canvas(p: Props) {
   );
 
   return (
-    <div className={`canvas${windowMode ? ' window-mode' : ''}${opIds.length ? ' op-mode' : ''}${compact ? ' compact' : ''}`}>
+    <div className={`canvas${windowMode ? ' window-mode' : ''}${opIds.length ? ' op-mode' : ''}${compact ? ' compact' : ''}${slide ? ' slide-mode' : ''}`} data-testid="canvas">
       {tabbar === 'side' && (
         <>
           <div className="side-edge" onPointerEnter={() => setSideOpen(true)} />
@@ -1518,9 +1598,14 @@ export function Canvas(p: Props) {
         <Toolbar
           {...p.toolbar}
           lead={
+            <>
+            <button type="button" className="icon-button" title={ja.slideKey} aria-label={ja.slide} onClick={startSlide}>
+              <Icon name="slideshow" />
+            </button>
             <button type="button" className={`icon-button${shot ? ' toggled' : ''}`} title={ja.shotKey} aria-label={ja.shot} aria-pressed={!!shot} onClick={() => (shot ? endShot() : startShot())}>
               <Icon name="camera" />
             </button>
+            </>
           }
         />
       </header>
@@ -1612,7 +1697,7 @@ export function Canvas(p: Props) {
                 key={w.id}
                 {...frame}
                 path={w.path}
-                slide={false}
+                slide={slide !== null}
                 onOp={registerOp}
                 onPager={(x) => (x ? pagers.current.set(w.id, x) : pagers.current.delete(w.id))}
               />

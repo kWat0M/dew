@@ -904,3 +904,24 @@
   height: 48px;
   min-width: 48px;
 }
+
+/* スライドモード(21.4): 上部のバー・ヒントの帯・タブバーと、ウィンドウのタイトルバー・下部のバー・枠を隠し、中身だけを出す */
+.canvas.slide-mode .canvas-bar,
+.canvas.slide-mode .canvas-hints,
+.canvas.slide-mode .side-edge,
+.canvas.slide-mode .side-tabs,
+.canvas.slide-mode .top-edge,
+.canvas.slide-mode .window-title,
+.canvas.slide-mode .doc-status,
+.canvas.slide-mode .image-bar,
+.canvas.slide-mode .controls,
+.canvas.slide-mode .resize-handle {
+  display: none;
+}
+
+.canvas.slide-mode .window {
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  outline: none;
+}
