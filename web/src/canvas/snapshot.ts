@@ -3,7 +3,9 @@
 //   差分(mix-blend-mode: difference)・補間の有無に合わせて描き直す。表示より細かい元の画素があれば、それを生かす倍率で描く
 // - CSV(data-capture="boxes"): 見えているセルの背景・罫線・文字を、画面の位置のまま描く(見出しと固定列もそのまま)
 // - Markdown(data-capture="dom"): html-to-image で、見えている範囲を描く(スクロールした位置のまま)
-// キャンバス全体は、表示中のウィンドウのタイトルバーと中身を、画面と同じ配置で1枚に並べる
+// キャンバス全体は、表示中のウィンドウのタイトルバーと中身を、画面と同じ配置で1枚に並べる。
+// ウィンドウ全体(20.3。y・タイトルバーのコピー・スクリーンショットモードの「ウィンドウ全体」)は、1枚の画像・動画なら元の画像の
+// 大きさのまま、Markdown なら冒頭から末尾まで、CSV なら表のすべて(csv/tableShot.ts)。比較・ライブは表示のまま
 
 /** 画像の一辺の上限(ブラウザの canvas の上限より十分小さく) */
 const MAX_SIDE = 8192;
@@ -11,6 +13,9 @@ const MAX_SIDE = 8192;
 const MAX_SCALE = 4;
 /** 文字を描く画像(CSV・Markdown・キャンバス全体)の倍率の下限(貼った先で拡大してもにじみにくいように) */
 const TEXT_SCALE = 2;
+/** 長い画像(Markdown の全文・CSV の表全体)の一辺と面積の上限(ブラウザの canvas と PNG にする手間に収める) */
+const LONG_SIDE = 16384;
+const LONG_AREA = 40_000_000;
 
 export type Box = { x: number; y: number; w: number; h: number };
 
@@ -59,6 +64,18 @@ export function limitScale(scale: number, w: number, h: number): number {
   return Math.max(0.01, Math.min(scale, MAX_SIDE / Math.max(w, 1), MAX_SIDE / Math.max(h, 1)));
 }
 
+/**
+ * 長い画像の倍率と大きさ(CSS の px)。文字がにじまない倍率で収まらなければ倍率を下げ、1 倍でも収まらなければ
+ * 右と下を切る(cut)
+ */
+export function fitLong(w: number, h: number, scale = Math.max(dpr(), TEXT_SCALE)): { k: number; w: number; h: number; cut: boolean } {
+  const k = Math.min(scale, LONG_SIDE / Math.max(w, 1), LONG_SIDE / Math.max(h, 1), Math.sqrt(LONG_AREA / Math.max(w * h, 1)));
+  if (k >= 1) return { k, w, h, cut: false };
+  const cw = Math.min(w, LONG_SIDE);
+  const ch = Math.min(h, LONG_SIDE, Math.floor(LONG_AREA / cw));
+  return { k: 1, w: cw, h: ch, cut: cw < w || ch < h };
+}
+
 /** 要素から root までの祖先(root を含む) */
 function ancestors(el: Element, root: Element): Element[] {
   const out: Element[] = [];
@@ -85,7 +102,7 @@ function shown(el: Element): boolean {
   return s.display !== 'none' && s.visibility !== 'hidden' && el.getClientRects().length > 0;
 }
 
-function newCanvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
+export function newCanvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
   const c = document.createElement('canvas');
   c.width = Math.max(1, Math.round(w));
   c.height = Math.max(1, Math.round(h));
@@ -93,9 +110,24 @@ function newCanvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingCon
 }
 
 /** 色が透明でないか */
-const opaque = (color: string) => !!color && color !== 'transparent' && !/rgba\([^)]*,\s*0\)$/.test(color) && !/\/\s*0\)$/.test(color);
+export const opaque = (color: string) => !!color && color !== 'transparent' && !/rgba\([^)]*,\s*0\)$/.test(color) && !/\/\s*0\)$/.test(color);
 
-type Layer = { el: HTMLVideoElement | HTMLImageElement | HTMLCanvasElement; dest: Box; clip: Box; blend: boolean; pixelated: boolean; natural: [number, number] };
+type Media = HTMLVideoElement | HTMLImageElement | HTMLCanvasElement;
+type Layer = { el: Media; dest: Box; clip: Box; blend: boolean; pixelated: boolean; natural: [number, number] };
+
+/** 元の画素の大きさ */
+const naturalOf = (m: Media): [number, number] =>
+  m instanceof HTMLVideoElement ? [m.videoWidth, m.videoHeight] : m instanceof HTMLImageElement ? [m.naturalWidth, m.naturalHeight] : [m.width, m.height];
+
+/** 描ける状態か(読み込み済みで、大きさがある) */
+const ready = (m: Media) => {
+  const [w, h] = naturalOf(m);
+  return !!w && !!h && !(m instanceof HTMLImageElement && !m.complete) && !(m instanceof HTMLVideoElement && m.readyState < 2);
+};
+
+/** 表示している video / img / canvas(読み込み中の表示などの重ね物は除く) */
+const mediaIn = (root: HTMLElement) =>
+  [...root.querySelectorAll<Media>('video, img, canvas')].filter((el) => shown(el) && !el.closest('.window-overlay') && ready(el));
 
 /** 読み込み中の画像を待つ(押した直後でも、表示しかけの画像を描けるように。待つのは少しだけ) */
 async function settle(root: HTMLElement) {
@@ -108,12 +140,8 @@ export async function captureMedia(root: HTMLElement): Promise<HTMLCanvasElement
   await settle(root);
   const rootBox = boxOf(root.getBoundingClientRect());
   const layers: Layer[] = [];
-  for (const el of root.querySelectorAll('video, img, canvas')) {
-    if (!shown(el) || el.closest('.window-overlay')) continue;
-    const m = el as Layer['el'];
-    const natural: [number, number] =
-      m instanceof HTMLVideoElement ? [m.videoWidth, m.videoHeight] : m instanceof HTMLImageElement ? [m.naturalWidth, m.naturalHeight] : [m.width, m.height];
-    if (!natural[0] || !natural[1] || (m instanceof HTMLImageElement && !m.complete) || (m instanceof HTMLVideoElement && m.readyState < 2)) continue;
+  for (const m of mediaIn(root)) {
+    const natural = naturalOf(m);
     const s = getComputedStyle(m);
     let clip = visibleClip(m, root, rootBox);
     let blend = false;
@@ -153,6 +181,23 @@ export async function captureMedia(root: HTMLElement): Promise<HTMLCanvasElement
   return c;
 }
 
+/**
+ * 動画・画像・ライブの全体: 1枚の画像・動画(のいまのコマ)・ライブの映像なら、拡大・表示位置に関係なく元の画像の大きさで描く。
+ * 比較(重ねている・並べている)は表示のまま
+ */
+export async function captureMediaWhole(root: HTMLElement): Promise<HTMLCanvasElement | null> {
+  await settle(root);
+  const list = mediaIn(root);
+  const blended = list.some((m) => ancestors(m, root).some((a) => getComputedStyle(a).mixBlendMode === 'difference'));
+  if (list.length !== 1 || blended) return captureMedia(root);
+  const m = list[0]!;
+  const [nw, nh] = naturalOf(m);
+  const k = limitScale(1, nw, nh);
+  const [c, ctx] = newCanvas(nw * k, nh * k);
+  ctx.drawImage(m, 0, 0, c.width, c.height);
+  return c;
+}
+
 /** 重なりの順: 固定(sticky)や z-index のある祖先が多いものほど上 */
 function paintLayer(el: Element, root: Element): number {
   let n = 0;
@@ -166,7 +211,7 @@ function paintLayer(el: Element, root: Element): number {
 }
 
 /** 背景・罫線・文字だけでできた画面(CSV の表、タイトルバー)を、画面の位置のまま ctx に描く */
-function drawBoxes(ctx: CanvasRenderingContext2D, root: HTMLElement, clip: Box, origin: { x: number; y: number }, k: number, skip?: (el: Element) => boolean) {
+export function drawBoxes(ctx: CanvasRenderingContext2D, root: HTMLElement, clip: Box, origin: { x: number; y: number }, k: number, skip?: (el: Element) => boolean) {
   const els = [root, ...root.querySelectorAll('*')].filter((e) => shown(e) && !skip?.(e));
   const order = els.map((el, i) => ({ el, i, z: paintLayer(el, root) })).sort((a, b) => a.z - b.z || a.i - b.i);
   const at = (b: Box): Box => ({ x: (b.x - origin.x) * k, y: (b.y - origin.y) * k, w: b.w * k, h: b.h * k });
@@ -235,26 +280,49 @@ export function captureBoxes(root: HTMLElement): HTMLCanvasElement {
 /** 読み込めない画像(外部の画像など)の代わり: 透明な 1 画素 */
 const BLANK = 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==';
 
-/** Markdown: スクロールしている枠 root の、見えている範囲を描く */
-export async function captureDom(root: HTMLElement): Promise<HTMLCanvasElement> {
-  const content = root.firstElementChild as HTMLElement | null;
-  if (!content) return captureBoxes(root);
+/**
+ * Markdown: スクロールしている枠 root を html-to-image で描く。中身(先頭のメタデータと本文など)をすべて入れるため、
+ * 枠ごと写し、写しははみ出しを隠さずに中身の高さまで伸ばして、見せたい所(top から)を画像の上端に合わせる
+ */
+async function drawDom(root: HTMLElement, w: number, h: number, top: number, k: number): Promise<HTMLCanvasElement> {
   const { toCanvas } = await import('html-to-image');
-  const rr = root.getBoundingClientRect();
-  const cr = content.getBoundingClientRect();
-  const w = root.clientWidth;
-  const h = root.clientHeight;
   const bg = getComputedStyle(root).backgroundColor;
-  const k = limitScale(Math.max(dpr(), TEXT_SCALE), w, h);
-  // 写しはスクロールの位置を持たないので、中身をずらして見えている所を枠に合わせる
-  return toCanvas(content, {
+  return toCanvas(root, {
     width: w,
     height: h,
     pixelRatio: k,
     backgroundColor: opaque(bg) ? bg : getComputedStyle(document.body).backgroundColor,
     imagePlaceholder: BLANK,
-    style: { margin: '0', transform: `translate(${cr.left - rr.left - root.clientLeft}px, ${cr.top - rr.top - root.clientTop}px)`, transformOrigin: '0 0' },
+    style: {
+      overflow: 'visible',
+      height: `${root.scrollHeight}px`,
+      transform: `translate(${-root.scrollLeft}px, ${-top}px)`,
+      transformOrigin: '0 0',
+    },
   });
+}
+
+/** Markdown: 見えている範囲を描く(スクロールした位置のまま) */
+export async function captureDom(root: HTMLElement): Promise<HTMLCanvasElement> {
+  const k = limitScale(Math.max(dpr(), TEXT_SCALE), root.clientWidth, root.clientHeight);
+  return drawDom(root, root.clientWidth, root.clientHeight, root.scrollTop, k);
+}
+
+/** 中身の高さ(末尾の要素の下端まで。最後の見出しを上端まで送るための末尾の余白は入れない) */
+function contentHeight(root: HTMLElement): number {
+  const top = root.getBoundingClientRect().top + root.clientTop - root.scrollTop;
+  let bottom = 0;
+  for (const el of root.children) {
+    const r = el.getBoundingClientRect();
+    if (r.height || r.width) bottom = Math.max(bottom, r.bottom + parseFloat(getComputedStyle(el).marginBottom || '0') - top);
+  }
+  return Math.ceil(Math.max(bottom, Math.min(root.clientHeight, root.scrollHeight)));
+}
+
+/** Markdown の全文: 冒頭から末尾まで。長すぎれば先頭から入るところまで(cut) */
+export async function captureDomWhole(root: HTMLElement): Promise<{ canvas: HTMLCanvasElement; cut: boolean }> {
+  const fit = fitLong(root.clientWidth, contentHeight(root));
+  return { canvas: await drawDom(root, fit.w, fit.h, 0, fit.k), cut: fit.cut };
 }
 
 /** ウィンドウの中身を画像にする。描けるものがなければ null */
@@ -318,18 +386,14 @@ function innerBox(el: HTMLElement): Box {
 function mediaBox(root: HTMLElement): Box | null {
   const rootBox = boxOf(root.getBoundingClientRect());
   let area: Box | null = null;
-  for (const el of root.querySelectorAll('video, img, canvas')) {
-    if (!shown(el) || el.closest('.window-overlay')) continue;
-    const m = el as Layer['el'];
-    const natural =
-      m instanceof HTMLVideoElement ? [m.videoWidth, m.videoHeight] : m instanceof HTMLImageElement ? [m.naturalWidth, m.naturalHeight] : [m.width, m.height];
-    if (!natural[0] || !natural[1] || (m instanceof HTMLImageElement && !m.complete) || (m instanceof HTMLVideoElement && m.readyState < 2)) continue;
+  for (const m of mediaIn(root)) {
+    const natural = naturalOf(m);
     let clip = visibleClip(m, root, rootBox);
     for (const a of ancestors(m, root)) {
       const cp = getComputedStyle(a).clipPath;
       if (cp && cp !== 'none' && clip) clip = intersect(clip, insetClip(boxOf(a.getBoundingClientRect()), cp));
     }
-    const seen = clip && intersect(clip, contentBox(boxOf(m.getBoundingClientRect()), natural[0]!, natural[1]!, getComputedStyle(m).objectFit));
+    const seen = clip && intersect(clip, contentBox(boxOf(m.getBoundingClientRect()), natural[0], natural[1], getComputedStyle(m).objectFit));
     if (seen) area = area ? union(area, seen) : seen;
   }
   return area;

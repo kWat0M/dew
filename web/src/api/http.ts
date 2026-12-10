@@ -16,6 +16,7 @@ import type { RecordResult } from '../protocol/RecordResult';
 import type { TextDoc } from '../protocol/TextDoc';
 import type { TextEncoding } from '../protocol/TextEncoding';
 import type { Tree } from '../protocol/Tree';
+import type { UploadResult } from '../protocol/UploadResult';
 
 /** API の失敗。message はサーバが返した日本語の説明 */
 export class ApiError extends Error {
@@ -100,5 +101,11 @@ export const api = {
     void fetch(`/api/csv/view?${q(path)}`, { method: 'PUT', keepalive: true, headers: { 'content-type': 'application/json' }, body: JSON.stringify(view) }).catch(() => {}),
   /** 大規模モードの読み込みをやめる(ウィンドウを閉じたとき) */
   csvCancel: (path: string) => void fetch(`/api/csv/cancel?${q(path)}`, { method: 'POST' }).catch(() => {}),
+  /** キャンバスの画像・ウィンドウのセットをサーバのディレクトリに保存する(20.4)。同じ名前があれば「名前_1」などにする */
+  saveFile: async (dir: string, name: string, body: Blob): Promise<UploadResult> => {
+    const res = await fetch(`/api/upload?dir=${encodeURIComponent(dir)}&name=${encodeURIComponent(name)}&numbering=underscore`, { method: 'PUT', body });
+    if (!res.ok) throw new ApiError(res.status, await res.text());
+    return (await res.json()) as UploadResult;
+  },
   segmentUrl: (path: string, index: number) => `/api/media?${q(path)}&transcode=1&seg=${index}`,
 };

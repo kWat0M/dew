@@ -416,7 +416,8 @@ export function Home(p: Props) {
     const over = (e: DragEvent) => {
       if (!hasFiles(e.dataTransfer)) return;
       e.preventDefault();
-      if (e.dataTransfer) e.dataTransfer.dropEffect = activeRef.current ? 'copy' : 'none';
+      // キャンバスでは、書き出したウィンドウのセットを置ける(20.2)。'none' にするとブラウザが drop を送らない
+      if (e.dataTransfer) e.dataTransfer.dropEffect = activeRef.current || dropOutside.current ? 'copy' : 'none';
     };
     const enter = (e: DragEvent) => {
       if (!hasFiles(e.dataTransfer)) return;

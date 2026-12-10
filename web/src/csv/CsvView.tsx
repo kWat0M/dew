@@ -36,6 +36,7 @@ import { FilterDialog, InspectorDialog, JumpDialog, RenameDialog, RulesDialog, S
 import { columnLetter, count, csvLine, defaultWidth, display, isNumeric, stepDecimals } from './format';
 import { useLargeRows } from './large';
 import { copyTable, visibleTable } from './visibleTable';
+import { drawTable, SHOT_MAX_ROWS, type CsvShot, type ShotColumn, type ShotRange, type ShotRow } from './tableShot';
 import './Csv.css';
 
 /** 1行の高さと、ヘッダー・行番号の列の大きさ(px) */
@@ -95,12 +96,14 @@ type Props = {
   onOp: (w: OpWindow | null) => void;
   /** 小さな画面で決めた内容を、一緒に操作モードに入っているほかのウィンドウにも渡す */
   onShare: (m: Shared) => void;
+  /** 表全体・範囲を画像にする入口を渡す(閉じるときは null。20.3) */
+  onShot: (s: CsvShot | null) => void;
 };
 
 /** 読み込んだもの。小規模モードなら全セル(列ごと) */
 type Loaded = { schema: CsvSchema; cols: (string | null)[][] | null };
 
-export default function CsvView({ id, path, events, opMode, onMessage, onRegister, onOp, onShare }: Props) {
+export default function CsvView({ id, path, events, opMode, onMessage, onRegister, onOp, onShare, onShot }: Props) {
   // 押しかけのキー(gg の1つ目の g など)はウィンドウごとに持つ。複数のウィンドウで操作モードのとき、同じキーが全部に届くため
   const [keymap] = useState(() => new KeySequence(csvKeys));
   const scroller = useRef<HTMLDivElement>(null);
@@ -302,20 +305,24 @@ export default function CsvView({ id, path, events, opMode, onMessage, onRegiste
     if (show) setReveal((n) => n + 1);
     setView((w) => ({ ...w, cell: [Math.max(0, Math.min(Math.max(0, total - 1), r)), c] }));
   };
-  // キーで動かしたら、選択中のセルが見えるようにスクロールする(16.3)。固定した列とヘッダーの下に隠れないように
-  useLayoutEffect(() => {
+  /** セル(位置 p、元の列番号 c)が見えるようにスクロールする。固定した列とヘッダーの下に隠れないように */
+  const scrollToCell = (p: number, c: number) => {
     const s = scroller.current;
-    if (!s || !reveal) return;
-    const top = HEAD + row * ROW;
+    if (!s) return;
+    const top = HEAD + p * ROW;
     if (top < s.scrollTop + HEAD) s.scrollTop = top - HEAD;
     else if (top + ROW > s.scrollTop + s.clientHeight) s.scrollTop = top + ROW - s.clientHeight;
-    if (!order.pinned.includes(col)) {
-      const i = order.rest.indexOf(col);
-      const left = ROWNUM + pinnedWidth + order.rest.slice(0, i).reduce((a, c) => a + width(c), 0);
+    if (!order.pinned.includes(c)) {
+      const i = order.rest.indexOf(c);
+      const left = ROWNUM + pinnedWidth + order.rest.slice(0, i).reduce((a, x) => a + width(x), 0);
       const sticky = ROWNUM + pinnedWidth;
       if (left < s.scrollLeft + sticky) s.scrollLeft = left - sticky;
-      else if (left + width(col) > s.scrollLeft + s.clientWidth) s.scrollLeft = left + width(col) - s.clientWidth;
+      else if (left + width(c) > s.scrollLeft + s.clientWidth) s.scrollLeft = left + width(c) - s.clientWidth;
     }
+  };
+  // キーで動かしたら、選択中のセルが見えるようにスクロールする(16.3)
+  useLayoutEffect(() => {
+    if (reveal) scrollToCell(row, col);
     // 動かしたときだけ(スクロールしただけで選択中のセルへ引き戻さない)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reveal]);
@@ -598,6 +605,63 @@ export default function CsvView({ id, path, events, opMode, onMessage, onRegiste
     return () => onRegisterRef.current(null);
   }, [runFromPanel]);
 
+  // ---- 画像にする(20.3): 表全体か範囲を、画面の表と同じ見た目で ----
+  /** 位置 p0〜p1 の行(大規模モードはサーバに問い合わせる) */
+  const rowsBetween = async (p0: number, p1: number) => {
+    if (smallRows) return Array.from({ length: p1 - p0 + 1 }, (_, i) => rowAt(p0 + i)).filter((r): r is NonNullable<typeof r> => r !== null);
+    const q = { path, options: v.options, sort: v.sort, filters: v.filters };
+    const out: { row: number; cells: (string | null)[] }[] = [];
+    for (let off = p0; off <= p1; off += 500) {
+      const page = await api.csvQuery({ ...q, offset: off, limit: Math.min(500, p1 - off + 1) });
+      page.rows.forEach((cells, i) => out.push({ row: page.rowNumbers[i]!, cells }));
+    }
+    return out;
+  };
+  const capture = useStable(async (range?: ShotRange) => {
+    const host = scroller.current?.parentElement;
+    if (!host || !total) throw new Error(ja.snapNothing);
+    const cols = range?.cols ?? order.all;
+    const p0 = range ? Math.max(0, range.p0) : 0;
+    const want = range ? Math.min(total - 1, range.p1) : total - 1;
+    const p1 = Math.min(want, p0 + SHOT_MAX_ROWS - 1);
+    const shotCols: ShotColumn[] = cols.map((c) => {
+      const si = sortIndex(c);
+      const s = si >= 0 ? v.sort[si]! : null;
+      return {
+        col: c,
+        label: colView(c)?.label ?? columns[c]!.name,
+        width: width(c),
+        numeric: isNumeric(columns[c]!),
+        pinned: !!colView(c)?.pinned,
+        sort: s ? `${s.desc ? '↓' : '↑'}${v.sort.length > 1 ? si + 1 : ''}` : undefined,
+      };
+    });
+    const rows: ShotRow[] = (await rowsBetween(p0, p1)).map((r) => ({
+      row: r.row,
+      cells: cols.map((c) => (r.cells[c] === null || r.cells[c] === undefined ? null : display(columns[c]!, colView(c), r.cells[c]!))),
+      marked: v.marks.includes(r.row),
+      rule: ruleColor(r.cells),
+    }));
+    const { canvas, cut } = drawTable(host, shotCols, rows, { row: ROW, head: HEAD, rownum: ROWNUM });
+    const note = p1 < want ? ja.snapRowsCut(p1 - p0 + 1) : cut ? ja.snapCut : undefined;
+    return { canvas, note };
+  });
+  const shotOrder = useStable(() => order.all);
+  const shotCurrent = useStable(() => ({ pos: row, col }));
+  const shotTotal = useStable(() => total);
+  const shotReveal = useStable(scrollToCell);
+  const shotApi = useMemo<CsvShot>(
+    () => ({ order: shotOrder, current: shotCurrent, total: shotTotal, reveal: shotReveal, capture }),
+    [shotOrder, shotCurrent, shotTotal, shotReveal, capture],
+  );
+  const onShotRef = useRef(onShot);
+  useLayoutEffect(() => {
+    onShotRef.current = onShot;
+  });
+  useEffect(() => {
+    onShotRef.current(shotApi);
+    return () => onShotRef.current(null);
+  }, [shotApi]);
 
   // ---- 描画 ----
   const sortIndex = (c: number) => v.sort.findIndex((s) => s.col === c);
@@ -729,6 +793,7 @@ export default function CsvView({ id, path, events, opMode, onMessage, onRegiste
                 key={x.key}
                 role="row"
                 data-row={r.row}
+                data-pos={x.index}
                 data-marked={marked ? 'true' : undefined}
                 className={`csv-tr${marked ? ' marked' : ''}${color ? ` rule-${color}` : ''}${x.index === row ? ' current' : ''}`}
                 style={{ top: x.start, width: totalWidth }}

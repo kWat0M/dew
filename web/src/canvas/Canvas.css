@@ -132,13 +132,34 @@
 }
 
 .window-name {
-  flex: 1;
+  /* 名前の文字の幅だけ(長ければ縮めて … を付ける)。ダブルクリックで名前を変える範囲を文字の上に限る(20.1) */
+  flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
   color: var(--md-sys-color-on-surface);
   font: var(--md-sys-typescale-title-small);
+  cursor: text;
+}
+
+/* 名前の右の何もない所(ドラッグで移動、ダブルクリックで最大化) */
+.window-title-space {
+  flex: 1;
+  align-self: stretch;
+}
+
+.window-name-input {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--md-sys-color-primary);
+  border-radius: var(--md-sys-shape-corner-extra-small);
+  background: var(--md-sys-color-surface);
+  color: var(--md-sys-color-on-surface);
+  font: var(--md-sys-typescale-title-small);
+  outline: none;
 }
 
 .window-body {

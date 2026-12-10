@@ -9,7 +9,7 @@ import type { LiveWindow } from './protocol/LiveWindow';
 import { useSettings } from './settings';
 import { Dialog } from './ui/Dialog';
 import { CONFIRM_BYTES, prepare, start as startDownload, type DownloadItem } from './download';
-import { formatSize } from './format';
+import { formatSize, join } from './format';
 import type { DownloadSize } from './protocol/DownloadSize';
 import { OpsPanel } from './ui/OpsPanel';
 import type { ToolbarActions } from './ui/Toolbar';
@@ -17,6 +17,7 @@ import { HistoryWindow } from './history/HistoryWindow';
 import type { CompareMode } from './canvas/CompareWindow';
 import { buildSet, isSetFile, layoutOf, parseSet, resolveSet, setFileName, type WindowSet } from './canvas/sets';
 import { saveBlob } from './canvas/snapshot';
+import { SaveDialog, type SaveTarget, type SaveWhere } from './canvas/SaveDialog';
 import { docCommands } from './doc/DocumentWindow';
 import { csvCommands } from './csv/keys';
 import { Home, homeCommands, homeQuick, type DirRequest, type HomeAction } from './home/Home';
@@ -37,7 +38,17 @@ const ACTIVE_INTERVAL_MS = 1000;
 
 /** 直前のキャンバス(ページを読み直したときに戻す。20.2)。ブラウザに覚える */
 const CANVAS_KEY = 'dew.canvas';
+/** 保存先を選ぶ画面で前回選んだもの(20.4) */
+const SAVE_KEY = 'dew.saveTo';
 type SavedCanvas = { set: WindowSet; ids: number[] };
+function savePrefs(): { where: SaveWhere; dir: string | null } {
+  try {
+    const v = JSON.parse(localStorage.getItem(SAVE_KEY) ?? 'null') as { where?: unknown; dir?: unknown } | null;
+    return { where: v?.where === 'server' ? 'server' : 'local', dir: typeof v?.dir === 'string' && v.dir ? v.dir : null };
+  } catch {
+    return { where: 'local', dir: null };
+  }
+}
 
 export function App() {
   const [events] = useState(() => new Events());
@@ -177,6 +188,46 @@ export function App() {
     return () => document.removeEventListener('visibilitychange', onVisible);
   }, []);
 
+  // 保存先を選ぶ画面(20.4): キャンバスの画像とウィンドウのセットを、このパソコンかサーバに保存する。前回の保存先を覚えておく
+  type SaveRequest = { blob: Blob; name: string; title: string; done: (where: string) => string };
+  const [saveReq, setSaveReq] = useState<(SaveRequest & { where: SaveWhere; dir: string }) | null>(null);
+  const saveTo = async (t: SaveTarget): Promise<string | null> => {
+    const req = saveReq;
+    if (!req) return null;
+    let where: string;
+    if (t.where === 'local') {
+      saveBlob(req.blob, req.name);
+      where = ja.savedLocal(req.name);
+    } else {
+      if (!t.dir) return ja.saveNeedDir;
+      if (!t.name) return ja.saveNeedName;
+      try {
+        const r = await api.saveFile(t.dir, t.name, req.blob);
+        where = ja.savedServer(join(t.dir, r.name));
+      } catch (e) {
+        return e instanceof Error ? e.message : String(e);
+      }
+    }
+    try {
+      localStorage.setItem(SAVE_KEY, JSON.stringify({ where: t.where, dir: t.where === 'server' ? t.dir : savePrefs().dir }));
+    } catch {
+      // 覚えられなくても保存はできている
+    }
+    setSaveReq(null);
+    setMessage(req.done(where));
+    return null;
+  };
+  /** 保存先を選ぶ画面を出す。サーバのディレクトリは前回のもの、なければ Home で開いているディレクトリ */
+  const askSave = useCallback((req: SaveRequest) => {
+    const prefs = savePrefs();
+    setSaveReq({ ...req, where: prefs.where, dir: prefs.dir ?? homeDir.current ?? startDirRef.current ?? '' });
+  }, []);
+  /** キャンバスで撮った画像を保存する */
+  const onSaveImage = useCallback(
+    (blob: Blob, name: string, note?: string) => askSave({ blob, name, title: ja.saveImageTitle, done: (where) => [where, note].filter(Boolean).join('\n') }),
+    [askSave],
+  );
+
   // ウィンドウのセット(20.2)。ライブウィンドウは入れず、読み込んでも残す
   /** 自動の復元を済ませたか(済むまでは、空のキャンバスで覚えている内容を消さない) */
   const restored = useRef(false);
@@ -223,16 +274,21 @@ export function App() {
       restored.current = true;
     }
   }, [applySet]);
-  /** E: 書き出す */
+  /** w E: 書き出す(保存先を選んでから) */
   const exportSet = useCallback(() => {
     const wins = windowsRef.current.filter((w) => !w.live);
     if (!wins.length) return setMessage(ja.setEmpty);
     const layout = canvasRun.current?.layout();
     if (!layout) return;
     const set = buildSet(wins, layout, focusedRef.current);
-    saveBlob(new Blob([JSON.stringify(set, null, 2)], { type: 'application/json' }), setFileName());
-    setMessage(ja.setExported(wins.length, windowsRef.current.length - wins.length));
-  }, []);
+    const live = windowsRef.current.length - wins.length;
+    askSave({
+      blob: new Blob([JSON.stringify(set, null, 2)], { type: 'application/json' }),
+      name: setFileName(),
+      title: ja.saveSetTitle,
+      done: (where) => `${ja.setExported(wins.length, live)}\n${where}`,
+    });
+  }, [askSave]);
   const importFile = useCallback(
     async (f: File) => {
       try {
@@ -577,7 +633,7 @@ export function App() {
       </div>
       <div className="screen" hidden={screen !== 'canvas'}>
         <Canvas
-          active={started && screen === 'canvas' && !historyOpen}
+          active={started && screen === 'canvas' && !historyOpen && !saveReq}
           visible={screen === 'canvas'}
           windows={windows}
           focused={focused}
@@ -615,6 +671,7 @@ export function App() {
           onRename={onRename}
           onCompareMode={onCompareMode}
           onExportSet={exportSet}
+          onSave={onSaveImage}
           onImportSet={() => setInput.current?.click()}
           onLayoutChange={onLayoutChange}
         />
@@ -640,7 +697,28 @@ export function App() {
           onSettings={updateSettings}
           quick={quick}
           sections={sections}
+          actions={
+            screen === 'canvas'
+              ? {
+                  title: ja.setSection,
+                  items: [
+                    { label: ja.setImportButton, icon: 'fileOpen', run: () => setInput.current?.click() },
+                    { label: ja.setExportButton, icon: 'fileSave', run: exportSet },
+                  ],
+                }
+              : undefined
+          }
           onClose={() => setPanelOpen(false)}
+        />
+      )}
+      {saveReq && (
+        <SaveDialog
+          title={saveReq.title}
+          name={saveReq.name}
+          where={saveReq.where}
+          dir={saveReq.dir}
+          onSave={saveTo}
+          onClose={() => setSaveReq(null)}
         />
       )}
       {helpOpen && (

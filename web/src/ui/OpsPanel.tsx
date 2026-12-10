@@ -1,7 +1,8 @@
-// 操作パネル(4.4): 上から、設定 → 画面にボタンがない操作 → キーでできるすべての操作。右端のサイドシートで、開いたまま操作できる
+// 操作パネル(4.4): 上から、横長のボタンの操作(キャンバスのウィンドウのセット。20.2) → 設定 → 画面にボタンがない操作 →
+// キーでできるすべての操作。右端のサイドシートで、開いたまま操作できる
 import type { Command, Section } from '../commands';
 import { ja } from '../i18n/ja';
-import { Icon } from '../icons';
+import { Icon, type IconName } from '../icons';
 import { THEMES, type Settings } from '../settings';
 import './OpsPanel.css';
 
@@ -16,6 +17,8 @@ type Props = {
   onSettings: (patch: Partial<Settings>) => void;
   quick: Command[];
   sections: Section[];
+  /** 一番上に並べる横長のボタン */
+  actions?: { title: string; items: { label: string; icon: IconName; run: () => void }[] };
   onClose: () => void;
 };
 
@@ -42,6 +45,19 @@ export function OpsPanel(p: Props) {
         </button>
       </header>
       <div className="ops-body">
+        {p.actions && (
+          <section data-testid="ops-actions">
+            <h3>{p.actions.title}</h3>
+            <div className="ops-actions">
+              {p.actions.items.map((a) => (
+                <button key={a.label} type="button" onClick={a.run}>
+                  <Icon name={a.icon} size={18} />
+                  {a.label}
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
         <section>
           <h3>{ja.settings}</h3>
           {p.toggles.map((t) => (

@@ -90,6 +90,38 @@
   color: var(--md-sys-color-on-surface-variant);
 }
 
+/* 一番上の横長のボタン(ウィンドウのセットのインポート・エクスポート) */
+.ops-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  padding: 4px 8px;
+}
+
+.ops-actions button {
+  /* MD3 のアウトラインボタン */
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  height: 40px;
+  padding: 0 12px;
+  overflow: hidden;
+  border: 1px solid var(--md-sys-color-outline);
+  border-radius: var(--md-sys-shape-corner-full);
+  background: none;
+  color: var(--md-sys-color-primary);
+  font: var(--md-sys-typescale-label-large);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ops-actions button:hover {
+  background: color-mix(in srgb, var(--md-sys-color-primary) var(--md-sys-state-hover-opacity), transparent);
+}
+
 /* MD3 のセグメントボタン(テーマの選択。18.1) */
 .segmented {
   display: flex;

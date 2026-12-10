@@ -1,5 +1,6 @@
 //! アップロード(19章): ブラウザから送られたファイルを、Home で開いているディレクトリに新しいファイルとして書く。
-//! 同じ名前のファイルがあれば上書きせず「名前 (1).拡張子」にする。書きかけは隠しファイルに書き、
+//! 同じ名前のファイルがあれば上書きせず「名前 (1).拡張子」にする。キャンバスの画像・ウィンドウのセットをサーバに
+//! 保存するとき(20.4)も同じ口を使い、そのときは「名前_1.拡張子」にする。書きかけは隠しファイルに書き、
 //! 送り終わってから名前を付ける(途中で切れたら消す)。削除・移動・上書きはしない
 
 use std::io::ErrorKind;
@@ -25,6 +26,20 @@ const MAX_SUFFIX: u32 = 1000;
 pub(crate) struct UploadQuery {
     dir: String,
     name: String,
+    /// 同じ名前があったときの番号の付け方
+    #[serde(default)]
+    numbering: Numbering,
+}
+
+/// 同じ名前があったときの番号の付け方
+#[derive(Deserialize, Default, Clone, Copy, PartialEq, Debug)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum Numbering {
+    /// `photo (1).png`(アップロード。Windows のエクスプローラーに合わせる)
+    #[default]
+    Paren,
+    /// `photo_1.png`(キャンバスからの保存。20.4)
+    Underscore,
 }
 
 /// `PUT /api/upload?dir=&name=`: 本文をそのままファイルにする(1回に1ファイル。大きなファイルも少しずつ書く)
@@ -60,8 +75,9 @@ pub(crate) async fn upload(
     drop(file);
     let name = q.name.clone();
     let shown_dir = q.dir.clone();
+    let numbering = q.numbering;
     let placed = tokio::task::spawn_blocking(move || {
-        let r = place(&tmp.0, &dir, &name);
+        let r = place(&tmp.0, &dir, &name, numbering);
         if r.is_ok() {
             tmp.keep();
         }
@@ -117,9 +133,9 @@ fn check_name(name: &str) -> Result<(), ApiError> {
 }
 
 /// 書きかけに名前を付ける。同じ名前があれば番号を付けた名前を探す。返り値は付けた名前
-fn place(tmp: &Path, dir: &Path, name: &str) -> std::io::Result<String> {
+fn place(tmp: &Path, dir: &Path, name: &str, numbering: Numbering) -> std::io::Result<String> {
     for n in 0..=MAX_SUFFIX {
-        let candidate = numbered(name, n);
+        let candidate = numbered(name, n, numbering);
         let target = dir.join(&candidate);
         // ハードリンクはすでにあると失敗するので、ほかから同時に作られても上書きしない
         match std::fs::hard_link(tmp, &target) {
@@ -142,17 +158,21 @@ fn place(tmp: &Path, dir: &Path, name: &str) -> std::io::Result<String> {
     ))
 }
 
-/// `photo.png` → `photo (1).png`(n が 0 ならそのまま)。拡張子は最初の `.` から(`a.tar.gz` → `a (1).tar.gz`)。
-/// `.` で始まる名前は全体を名前とみなす
-fn numbered(name: &str, n: u32) -> String {
+/// `photo.png` → `photo (1).png` / `photo_1.png`(n が 0 ならそのまま)。拡張子は最初の `.` から
+/// (`a.tar.gz` → `a (1).tar.gz`)。`.` で始まる名前は全体を名前とみなす
+fn numbered(name: &str, n: u32, numbering: Numbering) -> String {
     if n == 0 {
         return name.to_owned();
     }
+    let mark = match numbering {
+        Numbering::Paren => format!(" ({n})"),
+        Numbering::Underscore => format!("_{n}"),
+    };
     // 先頭の1文字は飛ばす(`.` で始まる名前のため)。日本語の名前でも文字の途中で切らない
     let first = name.chars().next().map_or(0, char::len_utf8);
     match name[first..].find('.').map(|i| i + first) {
-        Some(i) => format!("{} ({n}){}", &name[..i], &name[i..]),
-        None => format!("{name} ({n})"),
+        Some(i) => format!("{}{mark}{}", &name[..i], &name[i..]),
+        None => format!("{name}{mark}"),
     }
 }
 
@@ -174,12 +194,25 @@ mod tests {
 
     #[test]
     fn numbered_keeps_extension() {
-        assert_eq!(numbered("photo.png", 0), "photo.png");
-        assert_eq!(numbered("photo.png", 1), "photo (1).png");
-        assert_eq!(numbered("a.tar.gz", 2), "a (2).tar.gz");
-        assert_eq!(numbered("README", 1), "README (1)");
-        assert_eq!(numbered(".bashrc", 1), ".bashrc (1)");
-        assert_eq!(numbered("日本語.csv", 1), "日本語 (1).csv");
+        let p = Numbering::Paren;
+        assert_eq!(numbered("photo.png", 0, p), "photo.png");
+        assert_eq!(numbered("photo.png", 1, p), "photo (1).png");
+        assert_eq!(numbered("a.tar.gz", 2, p), "a (2).tar.gz");
+        assert_eq!(numbered("README", 1, p), "README (1)");
+        assert_eq!(numbered(".bashrc", 1, p), ".bashrc (1)");
+        assert_eq!(numbered("日本語.csv", 1, p), "日本語 (1).csv");
+    }
+
+    #[test]
+    fn numbered_with_underscore() {
+        let u = Numbering::Underscore;
+        assert_eq!(numbered("shot.png", 0, u), "shot.png");
+        assert_eq!(numbered("shot.png", 1, u), "shot_1.png");
+        assert_eq!(
+            numbered("dew-canvas-20261210-101010.json", 2, u),
+            "dew-canvas-20261210-101010_2.json"
+        );
+        assert_eq!(numbered("README", 3, u), "README_3");
     }
 
     #[test]
@@ -197,7 +230,10 @@ mod tests {
         std::fs::write(dir.path().join("a.txt"), "old").unwrap();
         let tmp = dir.path().join(temp_name());
         std::fs::write(&tmp, "new").unwrap();
-        assert_eq!(place(&tmp, dir.path(), "a.txt").unwrap(), "a (1).txt");
+        assert_eq!(
+            place(&tmp, dir.path(), "a.txt", Numbering::Paren).unwrap(),
+            "a (1).txt"
+        );
         assert_eq!(
             std::fs::read_to_string(dir.path().join("a.txt")).unwrap(),
             "old"

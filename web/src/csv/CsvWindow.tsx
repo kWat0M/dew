@@ -7,6 +7,7 @@ import { WindowFrame, type FrameProps } from '../canvas/WindowFrame';
 import { basename } from '../format';
 import { ja } from '../i18n/ja';
 import type { CsvAction } from './keys';
+import type { CsvShot } from './tableShot';
 
 const CsvView = lazy(() => import('./CsvView'));
 
@@ -18,14 +19,15 @@ type Props = FrameProps & {
   onRegister: (run: ((a: CsvAction) => void) | null) => void;
   onOp: (w: OpWindow | null) => void;
   onShare: (m: unknown) => void;
+  onShot: (s: CsvShot | null) => void;
 };
 
-export function CsvWindow({ id, path, events, onMessage, onRegister, onOp, onShare, ...frame }: Props) {
+export function CsvWindow({ id, path, events, onMessage, onRegister, onOp, onShare, onShot, ...frame }: Props) {
   return (
     <WindowFrame {...frame} testId="csv-window" name={basename(path)} icon="table">
       <div className="csv">
         <Suspense fallback={<div className="doc-message">{ja.loading}</div>}>
-          <CsvView id={id} path={path} events={events} opMode={frame.opMode} onMessage={onMessage} onRegister={onRegister} onOp={onOp} onShare={onShare} />
+          <CsvView id={id} path={path} events={events} opMode={frame.opMode} onMessage={onMessage} onRegister={onRegister} onOp={onOp} onShare={onShare} onShot={onShot} />
         </Suspense>
       </div>
     </WindowFrame>
