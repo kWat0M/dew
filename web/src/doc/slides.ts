@@ -1,4 +1,4 @@
-// スライド用 Markdown(21.5)。Marp の書き方の一部: 先頭のメタデータの `marp: true` か `dew: slide`、`---` だけの行での
+// スライド用 Markdown(21.5)。先頭のメタデータの `dew: slide` で決める(書き方は Marp の一部に合わせる): `---` だけの行での
 // ページの区切り、`![bg](a.png)`(left / right / contain・fit)の背景、`paginate: true` のページ番号
 
 /** 先頭のメタデータ(--- で囲んだ YAML)と本文に分ける */
@@ -32,7 +32,7 @@ function takeBackgrounds(page: string): SlidePage {
 /** スライド用 Markdown ならページに分ける。違えば null */
 export function parseSlides(text: string): SlideDeck | null {
   const { meta, body } = splitFrontmatter(text);
-  if (!meta || !(flag(meta, 'marp', 'true') || flag(meta, 'dew', 'slide'))) return null;
+  if (!meta || !flag(meta, 'dew', 'slide')) return null;
   const pages: string[] = [];
   let cur: string[] = [];
   let fence: string | null = null;
