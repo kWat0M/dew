@@ -9,6 +9,7 @@ mod history;
 mod live;
 mod media;
 mod persist;
+mod scripts;
 mod shells;
 mod text;
 mod tls;
@@ -94,6 +95,8 @@ pub struct Ready {
 pub(crate) struct App {
     /// `dew rotate-token` で動いている間にも変わる
     token: RwLock<String>,
+    /// スクリプトを動かして HTML を描くときの鍵(試験版。起動ごと・トークンの作り直しごとに変える。ADR 0045)
+    script_key: RwLock<String>,
     pub instance_id: String,
     pub root: PathBuf,
     pub home: PathBuf,
@@ -118,6 +121,10 @@ impl App {
     pub(crate) fn token(&self) -> String {
         self.token.read().unwrap().clone()
     }
+
+    pub(crate) fn script_key(&self) -> String {
+        self.script_key.read().unwrap().clone()
+    }
 }
 
 /// サーバを起動し、止まるまで返らない。待ち受けを始めたら `on_ready` を呼ぶ
@@ -136,6 +143,7 @@ pub async fn serve(cfg: Config, on_ready: impl FnOnce(&Ready)) -> anyhow::Result
 
     let app = Arc::new(App {
         token: RwLock::new(store.token()),
+        script_key: RwLock::new(random_hex(32)),
         instance_id: store.instance_id(),
         home: if cfg.home.starts_with(&cfg.root) {
             cfg.home.clone()
@@ -245,6 +253,7 @@ fn router(app: Arc<App>) -> Router {
         .route("/tree", get(files::tree))
         .route("/media", get(media))
         .route("/raw/{*path}", get(raw))
+        .route("/script-key", get(scripts::key))
         .route("/history", get(history::list).post(history::add))
         .route("/live/session", post(live::session))
         .route("/live/record", post(live::record))
@@ -273,6 +282,7 @@ fn router(app: Arc<App>) -> Router {
     Router::new()
         .nest("/api", api)
         .route("/open", get(open_page))
+        .route("/js/{key}/{*path}", get(scripts::file))
         .route("/ws/events", get(events::ws))
         .route("/ws/live/{id}", get(live::ws))
         .route("/ws/live-audio", get(live::audio_ws))
@@ -388,6 +398,7 @@ async fn rotate(State(app): State<Arc<App>>) -> Result<Json<RotateTokenResponse>
         .rotate_token()
         .map_err(|e| files::ApiError::Internal(format!("{e:#}")))?;
     *app.token.write().unwrap() = token.clone();
+    *app.script_key.write().unwrap() = random_hex(32);
     app.hub.disconnect_all();
     Ok(Json(RotateTokenResponse { token }))
 }

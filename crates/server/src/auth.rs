@@ -35,6 +35,13 @@ pub(crate) async fn require_token(
         )
             .into_response();
     }
+    // スクリプトを動かす HTML(試験版): 別のオリジンで描くので Cookie が届かない。URL の道筋の鍵で確かめる(ADR 0045)
+    if let Some(rest) = req.uri().path().strip_prefix("/js/")
+        && let Some((key, _)) = rest.split_once('/')
+        && eq(key, &app.script_key())
+    {
+        return next.run(req).await;
+    }
     if authorized(req.headers(), &app.instance_id, &current) {
         next.run(req).await
     } else {
@@ -82,7 +89,7 @@ fn split_token(query: Option<&str>) -> Option<(String, Option<String>)> {
 }
 
 /// 比較にかかる時間から一致した長さが分からないようにする
-fn eq(a: &str, b: &str) -> bool {
+pub(crate) fn eq(a: &str, b: &str) -> bool {
     a.len() == b.len()
         && a.bytes()
             .zip(b.bytes())

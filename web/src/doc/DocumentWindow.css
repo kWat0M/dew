@@ -36,6 +36,31 @@
   transform-origin: 0 0;
 }
 
+/* HTML は幅いっぱいに描き、文字の大きさは枠ごとの拡大で変える(Markdown の幅と zoom は使わない) */
+.md-body.html-body {
+  max-width: none;
+  padding: 0;
+  zoom: 1;
+}
+
+/* スクリプトを動かす HTML(試験版)は中でスクロールするので、ウィンドウいっぱいにする */
+.md-body.html-body.scripts {
+  height: 100%;
+}
+
+.doc-scroll.scripts {
+  overflow: hidden;
+}
+
+.doc-scroll.scripts::after {
+  display: none;
+}
+
+.html-frame.scripts {
+  width: 100%;
+  height: 100%;
+}
+
 .md-plain {
   margin: 0;
   white-space: pre-wrap;

@@ -94,3 +94,48 @@ test('Markdown も c でソースを出し、スライド用 Markdown ではス�
   await page.keyboard.press('c');
   await expect(doc.locator('pre code')).toContainText('# 表紙');
 });
+
+// 試験版: J で HTML の JS を動かす。dew と別のオリジンで描き、使えない保存は知らせる。Esc で dew にキーが戻る(ADR 0045)
+test('J で HTML の JS を動かし、localStorage は使えないと知らせ、Esc で dew に戻る', async ({ page, dew }) => {
+  const filler = Array.from({ length: 80 }, (_, i) => `<p>行 ${i}</p>`).join('\n');
+  writeFileSync(
+    join(dew.root, 'app.html'),
+    `<!doctype html><html><head><script src="app.js"></script></head><body><p id="out">止まっている</p><button id="save">保存</button>${filler}</body></html>`,
+  );
+  writeFileSync(
+    join(dew.root, 'app.js'),
+    `addEventListener('DOMContentLoaded', () => {
+  document.getElementById('out').textContent = '動いた';
+  document.getElementById('save').onclick = () => localStorage.setItem('a', '1');
+});`,
+  );
+  await start(page, dew);
+  await page.keyboard.press('Escape');
+  dew.run([join(dew.root, 'app.html')]);
+  const doc = page.getByTestId('document-window');
+  const frame = doc.locator('[data-testid="html-frame"]');
+  const inner = doc.frameLocator('[data-testid="html-frame"]');
+  await expect(inner.locator('#out')).toHaveText('止まっている');
+  await expect(page.locator('.canvas-hints')).toContainText('JS(試験版)');
+  await page.keyboard.press('J');
+  await expect(page.getByRole('status')).toContainText('JS を動かします');
+  await expect(frame).toHaveAttribute('data-scripts', 'true');
+  await expect(inner.locator('#out')).toHaveText('動いた');
+  // j のスクロールは中へ送る。検索などは使えないと知らせる
+  const top = () => inner.locator('html').evaluate((el) => el.ownerDocument.scrollingElement!.scrollTop);
+  await page.keyboard.press('G');
+  await expect.poll(top).toBeGreaterThan(0);
+  await page.keyboard.press('g');
+  await page.keyboard.press('g');
+  await expect.poll(top).toBe(0);
+  await page.keyboard.press('/');
+  await expect(page.getByRole('status')).toContainText('JS を動かしている間は使えません');
+  // localStorage を使うと、固まらずに知らせる
+  await inner.locator('#save').click();
+  await expect(page.getByRole('status')).toContainText('localStorage を使おうとしましたが');
+  // 中を押したあとは、Esc で dew に戻ってキーが効く
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('J');
+  await expect(page.getByRole('status')).toContainText('JS を止めました');
+  await expect(inner.locator('#out')).toHaveText('止まっている');
+});

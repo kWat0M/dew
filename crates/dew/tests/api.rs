@@ -129,6 +129,75 @@ fn raw_serves_files_by_path_without_scripts() {
     assert_eq!(a.get("/api/raw/etc/passwd").status(), 403);
 }
 
+/// スクリプトを動かす HTML(試験版。21.6): Cookie なしで、URL の鍵だけで読め、スクリプトを入れて別のオリジンにする
+#[test]
+fn script_html_is_served_by_key_in_its_own_origin() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(
+        root.path().join("app.html"),
+        "<!doctype html><html><head><title>a</title></head><body>x</body></html>",
+    )
+    .unwrap();
+    std::fs::write(root.path().join("app.js"), "console.log(1)").unwrap();
+    let a = Instance::new();
+    a.dew(&[
+        "--port",
+        &free_port().to_string(),
+        "--root",
+        root.path().to_str().unwrap(),
+    ]);
+    let key: serde_json::Value =
+        serde_json::from_str(&a.get("/api/script-key").text().unwrap()).unwrap();
+    let key = key["key"].as_str().unwrap().to_owned();
+    let dir = root.path().canonicalize().unwrap();
+    let url = |k: &str, name: &str| format!("{}/js/{k}{}/{name}", a.base(), dir.to_str().unwrap());
+    // Cookie を付けない
+    let page = common::client().get(url(&key, "app.html")).send().unwrap();
+    assert_eq!(page.status(), 200);
+    assert_eq!(
+        page.headers()["content-security-policy"],
+        "sandbox allow-scripts"
+    );
+    assert_eq!(page.headers()["referrer-policy"], "no-referrer");
+    let html = page.text().unwrap();
+    assert!(
+        html.starts_with("<!doctype html><html><head><script>"),
+        "{html}"
+    );
+    assert!(html.ends_with("<title>a</title></head><body>x</body></html>"));
+    let js = common::client().get(url(&key, "app.js")).send().unwrap();
+    assert_eq!(js.headers()["access-control-allow-origin"], "*");
+    assert_eq!(js.text().unwrap(), "console.log(1)");
+    let wrong = "0".repeat(64);
+    assert_eq!(
+        common::client()
+            .get(url(&wrong, "app.html"))
+            .send()
+            .unwrap()
+            .status(),
+        401
+    );
+    assert_eq!(
+        common::client()
+            .get(format!("{}/js/{key}/etc/passwd", a.base()))
+            .send()
+            .unwrap()
+            .status(),
+        403
+    );
+    // 鍵の道筋で、ほかの API には入れない
+    assert_eq!(
+        common::client()
+            .get(format!("{}/js/{key}/../api/info", a.base()))
+            .send()
+            .unwrap()
+            .status()
+            .as_u16()
+            / 100,
+        4
+    );
+}
+
 #[test]
 fn probe_thumb_sprite_and_segment_times() {
     let a = Instance::new();

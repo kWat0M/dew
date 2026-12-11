@@ -212,6 +212,14 @@ pub struct ShellCount {
     pub count: u32,
 }
 
+/// `GET /api/script-key` の応答: スクリプトを動かして HTML を描くときの鍵(試験版。21.6)
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ScriptKey {
+    pub key: String,
+}
+
 /// `POST /api/rotate-token` の応答(14.6)
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]

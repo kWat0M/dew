@@ -20,7 +20,7 @@ import type { HintMode, OpContext, OpWindow, Pager } from '../canvas/op';
 import { parseSlides, planSlides } from './slides';
 import { classifyLink, dirname, type Link } from './links';
 import { hasSource, isHtmlPath, isTextPath, textToMarkdown } from './text';
-import { HtmlFrame } from './HtmlFrame';
+import { HtmlFrame, ScriptHtmlFrame, sendScript, type ScriptCommand } from './HtmlFrame';
 import { DOC_SCALES, docScaleIndex, docZoomStep } from '../canvas/zoom';
 import './DocumentWindow.css';
 
@@ -55,6 +55,7 @@ export type DocAction =
   | { do: 'encoding' }
   | { do: 'deck' }
   | { do: 'source' }
+  | { do: 'scripts' }
   | { do: 'expand' };
 
 /** 操作モードのキー(17.4)。抜けるキー(Esc・Ctrl+[・q)はキャンバスが受け持つ */
@@ -90,10 +91,11 @@ export const docKeys: Record<string, DocAction> = {
   e: { do: 'encoding' },
   s: { do: 'deck' },
   c: { do: 'source' },
+  J: { do: 'scripts' },
   E: { do: 'expand' },
 };
 /** 複数のウィンドウで操作モードのとき、フォーカス中のウィンドウだけで行う操作(ブラウザの履歴・検索欄・目次・コピーなど) */
-const LEAD_ONLY = new Set<DocAction['do']>(['back', 'forward', 'search', 'toc', 'up', 'copyPath', 'encoding', 'deck', 'source', 'expand']);
+const LEAD_ONLY = new Set<DocAction['do']>(['back', 'forward', 'search', 'toc', 'up', 'copyPath', 'encoding', 'deck', 'source', 'scripts', 'expand']);
 
 /** 操作パネルの Markdown の節(4.4)。続けてキーで選ぶもの(f / F / yf、目次)は、押すと操作モードに入る */
 const O = ja.docOps;
@@ -105,7 +107,7 @@ export const docCommands: CommandDef<DocAction>[] = [
   { id: docKeys['g g']!, key: 'gg', label: O.top }, { id: docKeys.G!, key: 'G', label: O.bottom },
   { id: docKeys['+']!, key: '+', label: O.larger }, { id: docKeys['-']!, key: '-', label: O.smaller }, { id: docKeys['=']!, key: '=', label: O.resetScale },
   { id: docKeys.e!, key: 'e', label: O.encoding },
-  { id: docKeys.s!, key: 's', label: O.deck }, { id: docKeys.c!, key: 'c', label: O.source }, { id: docKeys.E!, key: 'E', label: O.expand },
+  { id: docKeys.s!, key: 's', label: O.deck }, { id: docKeys.c!, key: 'c', label: O.source }, { id: docKeys.J!, key: 'J', label: O.scripts }, { id: docKeys.E!, key: 'E', label: O.expand },
   { id: docKeys['g u']!, key: 'gu', label: O.up }, { id: docKeys['y y']!, key: 'yy', label: O.copyPath },
 ];
 
@@ -247,7 +249,10 @@ export function DocumentWindow({
   const isHtml = !isImage && !showSource && isHtmlPath(path);
   /** 描いた HTML の中の文書(検索・見出し・リンクヒントで使う) */
   const [htmlDoc, setHtmlDoc] = useState<Document | null>(null);
-  const htmlRoot = isHtml ? htmlDoc : null;
+  /** HTML のスクリプトを動かして描くか(試験版。ウィンドウの中だけで覚え、別の文書へ移ったら止める。ADR 0045) */
+  const [scriptsAt, setScriptsAt] = useState<string | null>(null);
+  const scripts = isHtml && scriptsAt === path;
+  const htmlRoot = isHtml && !scripts ? htmlDoc : null;
   /** 文書ごとのスクロール位置(ウィンドウ内の番号 → 位置。戻ったときに同じ位置にする) */
   const scrolls = useRef(new Map<number, number>());
   /** リンクで移った直後: 先頭から(# があればその見出しから)出す */
@@ -552,6 +557,27 @@ export function DocumentWindow({
   const run = (a: DocAction) => {
     const s = scroller.current;
     if (!s) return;
+    // スクリプトを動かしている HTML: スクロールは中へ送る。中の文書に触れる操作(検索・目次・リンクヒントなど)は使えない
+    if (scripts) {
+      const send = (c: ScriptCommand) => sendScript(s, c);
+      switch (a.do) {
+        case 'scroll':
+          return send({ lines: a.lines * LINE });
+        case 'half':
+          return send({ by: a.dir / 2 });
+        case 'top':
+          return send({ to: 'top' });
+        case 'bottom':
+          return send({ to: 'bottom' });
+        case 'hints':
+        case 'search':
+        case 'match':
+        case 'heading':
+        case 'toc':
+        case 'side':
+          return onMessage(ja.scriptsNoOp);
+      }
+    }
     if (a.do === 'hints') return onStartHints(a.mode);
     switch (a.do) {
       case 'scroll':
@@ -622,6 +648,10 @@ export function DocumentWindow({
         if (sectionProp !== undefined && index === 0) return onMessage(ja.noSourceSection);
         onSource(!sourceOn);
         return onMessage(sourceOn ? ja.sourceOff : ja.sourceOn);
+      case 'scripts':
+        if (!isHtml) return onMessage(ja.noScripts);
+        setScriptsAt(scripts ? null : path);
+        return onMessage(scripts ? ja.scriptsOff : ja.scriptsOn);
       case 'expand':
         if (!doc) return;
         if (!slides) return onMessage(ja.notSlideDoc);
@@ -772,7 +802,7 @@ export function DocumentWindow({
         <Popover.Anchor asChild>
           <div
             ref={scroller}
-            className={`doc-scroll${isImage ? ' image' : ''}${deck ? ' slide' : ''}`}
+            className={`doc-scroll${isImage ? ' image' : ''}${deck ? ' slide' : ''}${scripts ? ' scripts' : ''}`}
             data-capture="dom"
             data-testid="doc-scroll"
             style={{ ['--doc-scale' as string]: DOC_SCALES[scale] }}
@@ -804,6 +834,15 @@ export function DocumentWindow({
             ) : large ? (
               <div className="md-body" data-testid="doc-body">
                 <pre className="md-plain">{doc.text}</pre>
+              </div>
+            ) : scripts ? (
+              <div className="md-body html-body scripts" data-testid="doc-body">
+                <ScriptHtmlFrame
+                  path={path}
+                  reload={reload}
+                  scale={DOC_SCALES[scale]!}
+                  onNotice={(n) => onMessage(n.kind === 'storage' ? ja.htmlStorage(n.name) : ja.htmlScriptError(n.message))}
+                />
               </div>
             ) : isHtml ? (
               <div className="md-body html-body" data-testid="doc-body">
@@ -935,6 +974,7 @@ export function DocumentWindow({
           {!isImage && hasSource(path) && !(sectionProp !== undefined && index === 0) && (
             <>
               <BarButton icon="code" label={ja.docSource} pressed={showSource} onClick={() => run({ do: 'source' })} />
+              {isHtml && <BarButton icon="play" label={ja.docScripts} pressed={scripts} onClick={() => run({ do: 'scripts' })} />}
               <span className="doc-divider" />
             </>
           )}

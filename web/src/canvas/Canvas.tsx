@@ -19,7 +19,7 @@ import { Dialog } from '../ui/Dialog';
 import { PlayerWindow, type PlayerApi } from './PlayerWindow';
 import { DocumentWindow, HINT_CHARS, hintLabels, type DocAction } from '../doc/DocumentWindow';
 import { PdfWindow } from '../doc/PdfWindow';
-import { hasSource } from '../doc/text';
+import { hasSource, isHtmlPath } from '../doc/text';
 import { CsvWindow } from '../csv/CsvWindow';
 import type { CsvAction } from '../csv/keys';
 import type { Events } from '../api/events';
@@ -534,6 +534,8 @@ export function Canvas(p: Props) {
         own = lead.slide !== undefined ? H.slideSection : paged.has(lead.id) ? H.slideDoc : H.doc;
         // ソースに切り替えられるのは Markdown・HTML だけ(21.6)
         if (!hasSource(lead.path)) own = own.filter(([k]) => k !== 'c');
+        // JS を動かせるのは HTML だけ(試験版)
+        if (!isHtmlPath(lead.path)) own = own.filter(([k]) => k !== 'J');
         break;
       case 'csv': own = H.csv; break;
       case 'pdf': own = H.pdf; break;
