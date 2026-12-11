@@ -65,10 +65,6 @@
   color: var(--md-sys-color-error);
 }
 
-.doc-encoding {
-  height: 28px;
-  padding: 0 8px;
-}
 
 .doc-menu {
   display: flex;
@@ -269,8 +265,34 @@
   .doc-status .doc-bar-button {
     flex: none;
   }
+}
 
-  .doc-status .doc-label {
+/* タイル表示などでウィンドウが狭いとき: 下部のバーを折り返し、ボタンがはみ出したり重なったりしないようにする */
+@container window (max-width: 459.98px) {
+  .doc-status {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    row-gap: 0;
+    padding: 0 4px;
+  }
+
+  .doc-status-side:empty {
+    display: none;
+  }
+
+  .doc-status-side,
+  .doc-status-side.end {
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+
+  .doc-status button,
+  .doc-status .doc-bar-button {
+    flex: none;
+  }
+
+  .doc-status .doc-divider {
     display: none;
   }
 }

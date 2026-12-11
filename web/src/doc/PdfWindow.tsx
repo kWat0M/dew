@@ -13,13 +13,16 @@ type Props = FrameProps & {
   slide: boolean;
   onOp: (w: OpWindow | null) => void;
   onPager: (p: Pager | null) => void;
+  /** 倍率(幅に合わせた大きさに対する倍率。ウィンドウの表示倍率としてセットに入れる。21.2)と、変えたとき */
+  zoom?: number;
+  onZoom: (zoom: number) => void;
 };
 
-export function PdfWindow({ path, slide, onOp, onPager, ...frame }: Props) {
+export function PdfWindow({ path, slide, onOp, onPager, zoom, onZoom, ...frame }: Props) {
   return (
     <WindowFrame {...frame} testId="pdf-window" name={basename(path)} icon="pdf">
       <Suspense fallback={<div className="doc-message">{ja.loading}</div>}>
-        <PdfView path={path} slide={slide} onOp={onOp} onPager={onPager} />
+        <PdfView path={path} slide={slide} zoom={zoom ?? 1} onZoom={onZoom} onOp={onOp} onPager={onPager} />
       </Suspense>
     </WindowFrame>
   );

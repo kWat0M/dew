@@ -103,7 +103,7 @@ test('文書のリンクで移った先から、ブラウザの戻る・進む�
   await expect(h1).toHaveText('B の文書');
 });
 
-test('文書の戻る・進むのボタンはブラウザの戻る・進むと同じで、ウィンドウの中央にある', async ({ page, dew }) => {
+test('文書の戻る・進むのボタンはウィンドウの中の文書の間でブラウザの戻る・進むと同じで、ウィンドウの中央にある', async ({ page, dew }) => {
   copyMd(dew);
   await start(page, dew);
   const win = await openDoc(page, dew, 'docs/b.md');
@@ -122,8 +122,9 @@ test('文書の戻る・進むのボタンはブラウザの戻る・進むと�
   // ブラウザで戻ったのと同じ
   await page.goBack();
   await expect(h1).toHaveText('B の文書');
-  // 文書を開く前の Home へも戻る
-  await back.click();
+  // ウィンドウの最初の文書では、ボタンで文書を開く前の Home へは戻らない(ブラウザの戻るでは戻る。ADR 0042)
+  await expect(back).toBeDisabled();
+  await page.goBack();
   await onHome(page);
   // 2つのボタンの中ほどが、ウィンドウの横幅の中央にある
   await page.goForward();

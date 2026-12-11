@@ -20,13 +20,12 @@ import type { HintMode, OpContext, OpWindow, Pager } from '../canvas/op';
 import { parseSlides } from './slides';
 import { classifyLink, dirname, type Link } from './links';
 import { isTextPath, textToMarkdown } from './text';
+import { DOC_SCALES, docScaleIndex, docZoomStep } from '../canvas/zoom';
 import './DocumentWindow.css';
 
 const MarkdownView = lazy(() => import('./MarkdownView'));
 const SlideView = lazy(() => import('./SlideView'));
 
-/** 文字の大きさの5段階(17.3) */
-const SCALES = [0.8, 0.9, 1, 1.15, 1.3];
 /** j / k で動かす量 */
 const LINE = 60;
 /** h / l で動かす量 */
@@ -181,6 +180,9 @@ type Props = FrameProps & {
   onMessage: (m: string) => void;
   /** スライド用 Markdown のページ(21.5)。スライドでなければ null */
   onPager: (p: Pager | null) => void;
+  /** 文字の大きさ(17.3。ウィンドウの表示倍率としてセットに入れる。21.2)と、変えたとき */
+  zoom?: number;
+  onZoom: (zoom: number) => void;
 };
 
 export function DocumentWindow({
@@ -201,6 +203,8 @@ export function DocumentWindow({
   onOpenDir,
   onMessage,
   onPager,
+  zoom,
+  onZoom,
   ...frame
 }: Props) {
   const opMode = frame.opMode;
@@ -218,12 +222,14 @@ export function DocumentWindow({
   /** リンクで移った直後: 先頭から(# があればその見出しから)出す */
   const fresh = useRef<{ hash?: string } | null>(null);
   const navState = useNavState();
+  const canBack = navState.back && index > 0;
+  const canForward = navState.forward && index < visits.length - 1;
   const [loaded, setLoaded] = useState<{ path: string; doc: TextDoc } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [deleted, setDeleted] = useState(false);
   const [reload, setReload] = useState(0);
   const [encodings, setEncodings] = useState<Record<string, TextEncoding>>({});
-  const [scale, setScale] = useState(2);
+  const scale = docScaleIndex(zoom);
   const [hints, setHints] = useState<{
     mode: HintMode;
     typed: string;
@@ -511,10 +517,11 @@ export function DocumentWindow({
           if (r.bottom > box.top && r.top < box.bottom) el.scrollLeft += a.dir * COLUMN;
         }
         return void (s.scrollLeft += a.dir * COLUMN);
+      // 戻る・進むは、このウィンドウの中で移った文書の間だけ(前の画面の Home などへは戻らない)
       case 'back':
-        return nav.back();
+        return canBack ? nav.back() : onMessage(ja.docNoBack);
       case 'forward':
-        return nav.forward();
+        return canForward ? nav.forward() : onMessage(ja.docNoForward);
       case 'search':
         // 検索欄を出したまま抜けていたら、欄に戻る
         searchInput.current?.focus();
@@ -547,7 +554,7 @@ export function DocumentWindow({
       case 'copyPath':
         return copy(path);
       case 'scale':
-        return setScale((x) => (a.dir === 0 ? 2 : Math.min(SCALES.length - 1, Math.max(0, x + a.dir))));
+        return onZoom(docZoomStep(zoom, a.dir));
       case 'encoding': {
         // 手で選べる文字コードを順に切り替える(15.8)。UTF-16 などほかのものからは UTF-8 へ
         if (!doc) return;
@@ -574,7 +581,7 @@ export function DocumentWindow({
 
   /** 操作モードのキー(キャンバスから受け取る)。使ったら true */
   const onKey = useStable((k: KeyInfo, ctx: OpContext): boolean => {
-    // スライド: スクロール・リンクヒント・目次・検索は使わず、hjkl・矢印でページを送る(21.5)。+ - = はキャンバスの表示倍率へ
+    // スライド: スクロール・リンクヒント・目次・検索は使わず、hjkl・矢印でページを送る(21.5)。+ - = は文字の大きさ
     if (deck) {
       const d = ({ h: -1, k: -1, ArrowLeft: -1, ArrowUp: -1, l: 1, j: 1, ArrowRight: 1, ArrowDown: 1 } as Record<string, number>)[k.key];
       const to = d ? shownPage + d : k.key === 'g' ? 0 : k.key === 'G' ? pageCount - 1 : null;
@@ -582,7 +589,11 @@ export function DocumentWindow({
         goSlide(to);
         return true;
       }
-      if (['+', '-', '='].includes(k.key) || isLeaveKey(k.key)) return false;
+      if (k.key === '+' || k.key === '-' || k.key === '=') {
+        run({ do: 'scale', dir: k.key === '+' ? 1 : k.key === '-' ? -1 : 0 });
+        return true;
+      }
+      if (isLeaveKey(k.key)) return false;
       return k.key in docKeys;
     }
     if (toc) {
@@ -674,8 +685,6 @@ export function DocumentWindow({
       {...frame}
       testId="document-window"
       name={name}
-      // スライドの表示倍率は、枠の中の文字の大きさにする(21.5)
-      zoom={deck ? undefined : frame.zoom}
       icon={isImage ? 'image' : isText ? 'text' : 'article'}
     >
       <Popover.Root open={toc !== null} onOpenChange={(o) => !o && setToc(null)}>
@@ -685,7 +694,7 @@ export function DocumentWindow({
             className={`doc-scroll${isImage ? ' image' : ''}${deck ? ' slide' : ''}`}
             data-capture="dom"
             data-testid="doc-scroll"
-            style={{ ['--doc-scale' as string]: SCALES[scale] }}
+            style={{ ['--doc-scale' as string]: DOC_SCALES[scale] }}
             onScroll={(e) => scrolls.current.set(index, e.currentTarget.scrollTop)}
           >
             {isImage ? (
@@ -700,7 +709,7 @@ export function DocumentWindow({
               <div className="doc-message">{ja.loading}</div>
             ) : deck ? (
               <Suspense fallback={<div className="doc-message">{ja.loading}</div>}>
-                <SlideView deck={deck} page={shownPage} path={path} root={root} externalImages={externalImages} zoom={frame.zoom ?? 1} onLink={follow} />
+                <SlideView deck={deck} page={shownPage} path={path} root={root} externalImages={externalImages} zoom={DOC_SCALES[scale]!} onLink={follow} />
               </Suspense>
             ) : large ? (
               <div className="md-body" data-testid="doc-body">
@@ -819,8 +828,8 @@ export function DocumentWindow({
         </div>
         {/* 戻る・進むはブラウザの戻る・進むと同じ(4.5)。押しやすいよう、バーの中央に大きめに置く */}
         <div className="doc-nav">
-          <BarButton large icon="arrowBack" label={ja.docBack} disabled={!navState.back} onClick={() => nav.back()} />
-          <BarButton large icon="arrowForward" label={ja.docForward} disabled={!navState.forward} onClick={() => nav.forward()} />
+          <BarButton large icon="arrowBack" label={ja.docBack} disabled={!canBack} onClick={() => nav.back()} />
+          <BarButton large icon="arrowForward" label={ja.docForward} disabled={!canForward} onClick={() => nav.forward()} />
         </div>
         <div className="doc-status-side end">
           {!isImage && (
@@ -830,18 +839,24 @@ export function DocumentWindow({
               <span className="doc-divider" />
               <BarButton icon="textDecrease" label={ja.docSmaller} disabled={scale === 0} onClick={() => run({ do: 'scale', dir: -1 })} />
               <button type="button" className="text-button doc-scale" title={ja.docScaleReset} aria-label={ja.docScaleReset} onClick={() => run({ do: 'scale', dir: 0 })}>
-                {Math.round(SCALES[scale]! * 100)}%
+                {Math.round(DOC_SCALES[scale]! * 100)}%
               </button>
-              <BarButton icon="textIncrease" label={ja.docLarger} disabled={scale === SCALES.length - 1} onClick={() => run({ do: 'scale', dir: 1 })} />
+              <BarButton icon="textIncrease" label={ja.docLarger} disabled={scale === DOC_SCALES.length - 1} onClick={() => run({ do: 'scale', dir: 1 })} />
               {doc && <span className="doc-divider" />}
             </>
           )}
           {doc && (
             <>
-              <span className="doc-label">{ja.encoding}</span>
+              {/* 文字コードはアイコンのボタンにし、今のものは押したメニューと説明に出す(狭いウィンドウでもバーに収まるように) */}
               <DropdownMenu.Root>
-                <DropdownMenu.Trigger className="text-button doc-encoding" data-testid="doc-encoding" title={ja.encodingKey}>
-                  {ja.encodings[doc.encoding]}
+                <DropdownMenu.Trigger
+                  className="icon-button doc-bar-button doc-encoding"
+                  data-testid="doc-encoding"
+                  data-encoding={ja.encodings[doc.encoding]}
+                  title={ja.encodingNow(ja.encodings[doc.encoding])}
+                  aria-label={ja.encodingNow(ja.encodings[doc.encoding])}
+                >
+                  <Icon name="encoding" size={18} />
                 </DropdownMenu.Trigger>
                 <DropdownMenu.Portal>
                   <DropdownMenu.Content className="doc-menu" align="end" sideOffset={4}>

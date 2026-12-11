@@ -24,16 +24,16 @@ export type SetWindow = {
   /** 自由配置の位置と大きさ(キャンバスの幅・高さに対する割合) */
   rect?: Rect;
   minimized?: boolean;
-  /** 表示倍率(21.2)。1 なら入れない */
+  /** 表示倍率(21.2。文書は文字の大きさ、PDF は幅に合わせた大きさ、画像はフィットに対する倍率)。1 なら入れない */
   zoom?: number;
 };
 
 /** グループ(21.3)。at はグループのタブの前にあるウィンドウの数、members は windows の番号 */
 export type SetGroup = { at: number; members: number[]; title?: string };
 
-/** 表示倍率の範囲(21.2) */
-export const ZOOM_MIN = 0.5;
-export const ZOOM_MAX = 3;
+/** 表示倍率として読む範囲(21.2。細かい範囲はウィンドウの種類ごとに、ウィンドウが決める) */
+export const ZOOM_MIN = 1 / 32;
+export const ZOOM_MAX = 64;
 
 export type WindowSet = {
   format: typeof SET_FORMAT;

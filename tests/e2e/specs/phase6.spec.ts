@@ -173,7 +173,7 @@ test('Shift_JIS の Markdown を文字化けせずに出す', async ({ page, dew
   const win = await openDoc(page, dew, 'sjis.md');
   await expect(win.getByTestId('doc-body').locator('h1')).toHaveText('日本語の見出し');
   await expect(win.getByTestId('doc-body')).toContainText('（全角括弧）');
-  await expect(win.getByTestId('doc-encoding')).toHaveText('Shift_JIS');
+  await expect(win.getByTestId('doc-encoding')).toHaveAttribute('data-encoding', 'Shift_JIS');
 });
 
 // 基準8: 開いた直後から j でスクロールでき、q か Ctrl+[ で操作モードを抜けたあとは w や Tab のキャンバス操作が効く
@@ -421,7 +421,7 @@ test('文字コードを手で切り替える', async ({ page, dew }) => {
   const win = await openDoc(page, dew, 'sjis.md');
   await win.getByTestId('doc-encoding').click();
   await page.getByRole('menuitemradio', { name: 'UTF-8' }).click();
-  await expect(win.getByTestId('doc-encoding')).toHaveText('UTF-8');
+  await expect(win.getByTestId('doc-encoding')).toHaveAttribute('data-encoding', 'UTF-8');
   await expect(win.getByTestId('doc-body')).not.toContainText('日本語の見出し');
   await win.getByTestId('doc-encoding').click();
   await page.getByRole('menuitemradio', { name: /Shift_JIS/ }).click();
@@ -435,13 +435,13 @@ test('e で文字コードを順に切り替える', async ({ page, dew }) => {
   const win = await openDoc(page, dew, 'sjis.md');
   const encoding = win.getByTestId('doc-encoding');
   await page.keyboard.press('e');
-  await expect(encoding).toHaveText('EUC-JP');
+  await expect(encoding).toHaveAttribute('data-encoding', 'EUC-JP');
   await expect(page.getByRole('status').filter({ hasText: '文字コード: EUC-JP' })).toBeVisible();
   await page.keyboard.press('e');
-  await expect(encoding).toHaveText('UTF-8');
+  await expect(encoding).toHaveAttribute('data-encoding', 'UTF-8');
   await expect(win.getByTestId('doc-body')).not.toContainText('日本語の見出し');
   await page.keyboard.press('e');
-  await expect(encoding).toHaveText('Shift_JIS');
+  await expect(encoding).toHaveAttribute('data-encoding', 'Shift_JIS');
   await expect(win.getByTestId('doc-body').locator('h1')).toHaveText('日本語の見出し');
 });
 

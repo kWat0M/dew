@@ -6,6 +6,7 @@ import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api/http';
 import type { OpWindow, Pager } from '../canvas/op';
+import { pdfZoomStep } from '../canvas/zoom';
 import { ja } from '../i18n/ja';
 import { Icon } from '../icons';
 import { KeySequence, type KeyInfo } from '../keys';
@@ -18,22 +19,20 @@ GlobalWorkerOptions.workerSrc = workerUrl;
 const GAP = 12;
 /** j / k で動かす量(px) */
 const LINE = 48;
-const ZOOM_MIN = 0.25;
-const ZOOM_MAX = 4;
 
 type Size = { w: number; h: number };
 type Loaded = { path: string; pdf: PDFDocumentProxy; sizes: Size[] };
 
 type PdfAction =
   | { do: 'scroll'; px: number } | { do: 'half'; dir: 1 | -1 } | { do: 'top' } | { do: 'bottom' } | { do: 'side'; dir: 1 | -1 }
-  | { do: 'page'; dir: 1 | -1 } | { do: 'zoom'; f: number } | { do: 'fit' };
+  | { do: 'page'; dir: 1 | -1 } | { do: 'zoom'; dir: 1 | -1 } | { do: 'fit' };
 
 /** 操作モードのキー(21.6) */
 const pdfKeys: Record<string, PdfAction> = {
   j: { do: 'scroll', px: LINE }, k: { do: 'scroll', px: -LINE }, ArrowDown: { do: 'scroll', px: LINE }, ArrowUp: { do: 'scroll', px: -LINE },
   d: { do: 'half', dir: 1 }, u: { do: 'half', dir: -1 }, 'g g': { do: 'top' }, G: { do: 'bottom' },
   h: { do: 'side', dir: -1 }, l: { do: 'side', dir: 1 }, ArrowLeft: { do: 'side', dir: -1 }, ArrowRight: { do: 'side', dir: 1 },
-  ']': { do: 'page', dir: 1 }, '[': { do: 'page', dir: -1 }, '+': { do: 'zoom', f: 1.25 }, '-': { do: 'zoom', f: 0.8 }, '=': { do: 'fit' },
+  ']': { do: 'page', dir: 1 }, '[': { do: 'page', dir: -1 }, '+': { do: 'zoom', dir: 1 }, '-': { do: 'zoom', dir: -1 }, '=': { do: 'fit' },
 };
 
 /** 1ページの canvas。scale が変わったら描き直す(画面の画素の細かさに合わせる) */
@@ -66,13 +65,21 @@ function PdfPage({ pdf, index, scale, style }: { pdf: PDFDocumentProxy; index: n
   );
 }
 
-export default function PdfView({ path, slide, onOp, onPager }: { path: string; slide: boolean; onOp: (w: OpWindow | null) => void; onPager: (p: Pager | null) => void }) {
+type Props = {
+  path: string;
+  slide: boolean;
+  /** 幅に合わせた大きさに対する倍率 */
+  zoom: number;
+  onZoom: (zoom: number) => void;
+  onOp: (w: OpWindow | null) => void;
+  onPager: (p: Pager | null) => void;
+};
+
+export default function PdfView({ path, slide, zoom, onZoom, onOp, onPager }: Props) {
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [error, setError] = useState<string | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const [box, setBox] = useState<Size>({ w: 800, h: 600 });
-  /** 幅に合わせた大きさに対する倍率 */
-  const [zoom, setZoom] = useState(1);
   const [scrollTop, setScrollTop] = useState(0);
   /** スライドモードで出しているページ */
   const [slidePage, setSlidePage] = useState(0);
@@ -157,8 +164,8 @@ export default function PdfView({ path, slide, onOp, onPager }: { path: string; 
       case 'bottom': return void (s.scrollTop = s.scrollHeight);
       case 'side': return void (s.scrollLeft += a.dir * LINE);
       case 'page': return goPage(current + a.dir);
-      case 'zoom': return setZoom((z) => Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, z * a.f)));
-      case 'fit': return setZoom(1);
+      case 'zoom': return onZoom(pdfZoomStep(zoom, a.dir));
+      case 'fit': return onZoom(1);
     }
   };
   const onKey = useStable((k: KeyInfo): boolean => {
@@ -247,13 +254,13 @@ export default function PdfView({ path, slide, onOp, onPager }: { path: string; 
           )}
         </div>
         <div className="doc-status-side end">
-          <button type="button" className="icon-button small" title={`${ja.pdfZoomOut}(-)`} aria-label={ja.pdfZoomOut} onClick={() => run({ do: 'zoom', f: 0.8 })}>
+          <button type="button" className="icon-button small" title={`${ja.pdfZoomOut}(-)`} aria-label={ja.pdfZoomOut} onClick={() => run({ do: 'zoom', dir: -1 })}>
             <Icon name="zoomOut" size={18} />
           </button>
           <button type="button" className="text-button doc-scale" title={`${ja.pdfFit}(=)`} aria-label={ja.pdfFit} onClick={() => run({ do: 'fit' })}>
             {Math.round(zoom * 100)}%
           </button>
-          <button type="button" className="icon-button small" title={`${ja.pdfZoomIn}(+)`} aria-label={ja.pdfZoomIn} onClick={() => run({ do: 'zoom', f: 1.25 })}>
+          <button type="button" className="icon-button small" title={`${ja.pdfZoomIn}(+)`} aria-label={ja.pdfZoomIn} onClick={() => run({ do: 'zoom', dir: 1 })}>
             <Icon name="zoomIn" size={18} />
           </button>
         </div>

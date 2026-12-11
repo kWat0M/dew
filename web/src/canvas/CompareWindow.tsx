@@ -219,7 +219,10 @@ export function CompareWindow({ api: apiRef, onHasAudio, id, initialMode, onMode
     if (document.fullscreenElement) void document.exitFullscreen();
     else void win.current?.requestFullscreen();
   }, []);
-  const cycleMode = useCallback(() => setMode((m) => COMPARE_MODES[(COMPARE_MODES.indexOf(m) + 1) % COMPARE_MODES.length]!), []);
+  const cycleMode = useCallback(
+    (dir: 1 | -1) => setMode((m) => COMPARE_MODES[(COMPARE_MODES.indexOf(m) + dir + COMPARE_MODES.length) % COMPARE_MODES.length]!),
+    [],
+  );
 
   useImperativeHandle(apiRef, () => ({
     toggle: togglePlay,

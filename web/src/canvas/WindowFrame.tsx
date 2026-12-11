@@ -35,8 +35,6 @@ export type FrameProps = {
   dropTarget: boolean;
   /** 自由配置(タイトルバーで移動、右下の角で大きさを変える) */
   free: boolean;
-  /** 中身の表示倍率(21.2。CSS の zoom)。1 か未指定ならそのまま */
-  zoom?: number;
   /** タイトルバーを押した: フォーカスだけ移す */
   onFocus: () => void;
   /** 本体を押した: フォーカスして操作モードに入る */
@@ -178,13 +176,7 @@ export function WindowFrame({ sectionRef, ...p }: Props) {
           </button>
         </span>
       </header>
-      {p.zoom && p.zoom !== 1 ? (
-        <div className="window-zoom" style={{ zoom: p.zoom }}>
-          {p.children}
-        </div>
-      ) : (
-        p.children
-      )}
+      {p.children}
       {p.free && <div className="resize-handle" onPointerDown={drag('resize')} />}
     </section>
   );

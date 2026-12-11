@@ -65,7 +65,8 @@ test('グループを作ると並べて出し、H / L ではグループごと�
   // a と c を選んで g
   await press(page, 'w', '1', ' ', '3', ' ', 'g');
   await expect(page.getByRole('status')).toContainText('グループ「image.png + c.png」を作りました');
-  await expect(taskbar(page)).toHaveText([/1.*image\.png/, /2.*image\.jpg/, /3.*c\.png/, /image\.png \+ c\.png/]);
+  // グループに入れたウィンドウのタブは出さず、グループのタブにまとめる
+  await expect(taskbar(page)).toHaveText([/2.*image\.jpg/, /image\.png \+ c\.png/]);
   await expect(a).toBeVisible();
   await expect(c).toBeVisible();
   await expect(b).toBeHidden();
@@ -82,21 +83,21 @@ test('グループを作ると並べて出し、H / L ではグループごと�
 
   // a だけのグループも作れる(a は2つのグループに入る)。タスクバーでは a の次に入る
   await press(page, 'w', '1', 'g');
-  await expect(taskbar(page)).toHaveText([/1.*image\.png/, /image\.png$/, /2.*image\.jpg/, /3.*c\.png/, /image\.png \+ c\.png/]);
+  await expect(taskbar(page)).toHaveText([/^image\.png$/, /2.*image\.jpg/, /image\.png \+ c\.png/]);
   await expect(a).toBeVisible();
   await expect(b).toBeHidden();
   await expect(c).toBeHidden();
   // > で今のページ(a だけのグループ)を後ろへ
   await press(page, '>');
-  await expect(taskbar(page)).toHaveText([/1.*image\.png/, /2.*image\.jpg/, /image\.png$/, /3.*c\.png/, /image\.png \+ c\.png/]);
+  await expect(taskbar(page)).toHaveText([/2.*image\.jpg/, /^image\.png$/, /image\.png \+ c\.png/]);
   // 名前を変える
   await press(page, 'n');
   await page.getByRole('textbox', { name: 'グループの名前' }).fill('a だけ');
   await page.keyboard.press('Enter');
-  await expect(taskbar(page).nth(2)).toHaveText(/a だけ/);
-  // G で解く
+  await expect(taskbar(page).nth(1)).toHaveText(/a だけ/);
+  // G で解く(a はまだ別のグループに入っているので、タブは出ない)
   await press(page, 'G');
-  await expect(taskbar(page)).toHaveCount(4);
+  await expect(taskbar(page)).toHaveCount(2);
   await press(page, 'q');
 
   // グループのタブを押すと出し、もう一度押すと元に戻す
@@ -118,18 +119,44 @@ test('グループを作ると並べて出し、H / L ではグループごと�
   await expect(taskbar(page)).toHaveCount(1);
 });
 
-// 21.2: 表示倍率。どのウィンドウにも効き、元に戻せる
-test('ノーマルモードの + / - / = でウィンドウの表示倍率を変える', async ({ page, dew }) => {
+// 21.2: 表示倍率。ウィンドウごとの拡大・縮小(文書は文字の大きさ、画像・PDF は倍率)を使い、セットに入れる
+test('ノーマルモードの + / - / = で、ウィンドウごとの拡大・縮小を使う', async ({ page, dew }) => {
+  writeFileSync(join(dew.root, 'note.md'), '# 見出し\n\n本文\n');
   await start(page, dew);
-  await openAll(page, ['image.png']);
-  const zoomOf = () => win(page, 'image.png').locator('.window-zoom').evaluate((e) => (e as HTMLElement).style.zoom).catch(() => '');
-  await press(page, '+');
-  await expect(page.getByRole('status')).toContainText('表示倍率 110%');
-  await expect.poll(zoomOf).toBe('1.1');
-  await press(page, '-', '-');
-  await expect.poll(zoomOf).toBe('0.91');
+  await openAll(page, ['image.png', 'note.md', 'h264_aac.mp4']);
+  // 文書: 文字の大きさを1段ずつ。下部のバーの表示も変わる
+  await press(page, 'w', '2', 'q', '+');
+  await expect(page.getByRole('status')).toContainText('表示倍率 115%');
+  const doc = win(page, 'note.md');
+  await expect(doc.getByRole('button', { name: '文字の大きさを元に戻す' })).toHaveText('115%');
+  // 操作モードの - と同じもの
+  await press(page, 'i', '-', '-', 'Escape');
+  await expect(doc.getByRole('button', { name: '文字の大きさを元に戻す' })).toHaveText('90%');
   await press(page, '=');
-  await expect(win(page, 'image.png').locator('.window-zoom')).toHaveCount(0);
+  await expect(doc.getByRole('button', { name: '文字の大きさを元に戻す' })).toHaveText('100%');
+  await press(page, '+');
+  // 画像: 倍率を変え、= でフィットに戻す
+  const level = win(page, 'image.png').locator('.zoom-level');
+  await expect(level).not.toHaveText('');
+  const fit = await level.innerText();
+  await press(page, 'w', '1', 'q', '+');
+  await expect(level).not.toHaveText(fit);
+  const zoomed = await level.innerText();
+  await press(page, '=');
+  await expect(level).toHaveText(fit);
+  await press(page, '+');
+  await expect(level).toHaveText(zoomed);
+  // 動画は拡大・縮小できないと知らせる
+  await press(page, 'w', '3', 'q', '+');
+  await expect(page.getByRole('status')).toContainText('拡大・縮小できません');
+  // 読み直しても戻る(画像はフィットに対する倍率で戻す)
+  await page.reload();
+  await expect(async () => {
+    await page.keyboard.press('Shift');
+    await expect(page.getByTestId('start-overlay')).toBeHidden({ timeout: 500 });
+  }).toPass();
+  await expect(win(page, 'note.md').getByRole('button', { name: '文字の大きさを元に戻す' })).toHaveText('115%');
+  await expect(win(page, 'image.png').locator('.zoom-level')).toHaveText(zoomed);
 });
 
 // 21.6: テキスト・ログ・JSON・設定はドキュメントウィンドウで開く。JSON は整形する。Home ではプレビューを出す
@@ -192,10 +219,10 @@ test('PDF を開いてページを送り、拡大する', async ({ page, dew }) 
 });
 
 // 21.5: スライド用 Markdown。16:9 のページに分けて描き、操作モードの h / l でページを送る(スクロールしない)
-test('marp: true の Markdown をページに分けて描き、h / l で送る', async ({ page, dew }) => {
+test('dew: slide の Markdown をページに分けて描き、h / l で送る', async ({ page, dew }) => {
   writeFileSync(
     join(dew.root, 'deck.md'),
-    ['---', 'marp: true', 'paginate: true', '---', '![bg](image.png)', '# 表紙', '', '---', '# 2ページ目', '', '![w:200](image.jpg)', '', '---', '# 最後', '', '- まとめ'].join('\n'),
+    ['---', 'dew: slide', 'paginate: true', '---', '![bg](image.png)', '# 表紙', '', '---', '# 2ページ目', '', '![w:200](image.jpg)', '', '---', '# 最後', '', '- まとめ'].join('\n'),
   );
   await start(page, dew);
   await page.keyboard.press('Escape');
@@ -227,7 +254,7 @@ test('marp: true の Markdown をページに分けて描き、h / l で送る',
   // スクロールしない(d は何もしない)
   await page.keyboard.press('d');
   expect(await doc.getByTestId('doc-scroll').evaluate((e) => e.scrollTop)).toBe(0);
-  // + は表示倍率(枠の中の文字が大きくなる)
+  // + は文字の大きさ(枠の中の文字が大きくなる)
   const size = () => frame.locator('h1').evaluate((h) => h.getBoundingClientRect().height);
   const before = await size();
   await page.keyboard.press('+');
@@ -236,7 +263,7 @@ test('marp: true の Markdown をページに分けて描き、h / l で送る',
 
 // 21.4: スライドモード。バーとタイトルバーを隠し、→ / PageDown / Space で送る。スライド用 Markdown と PDF は中のページも送る。端で止まる
 test('S のスライドモードで、ウィンドウ・スライドのページ・PDF のページを順に送る', async ({ page, dew }) => {
-  writeFileSync(join(dew.root, 'deck.md'), ['---', 'marp: true', '---', '# S1', '---', '# S2'].join('\n'));
+  writeFileSync(join(dew.root, 'deck.md'), ['---', 'dew: slide', '---', '# S1', '---', '# S2'].join('\n'));
   writeFileSync(join(dew.root, 'deck.pdf'), makePdf(['P1', 'P2']));
   await start(page, dew);
   await page.keyboard.press('Escape');
@@ -270,6 +297,23 @@ test('S のスライドモードで、ウィンドウ・スライドのページ
   await press(page, 'ArrowLeft', 'PageUp');
   await expect(win(page, 'deck.md')).toHaveClass(/maximized/);
   await expect(slideFrame).toHaveAttribute('data-page', '2');
+  // 数字 + G でその枚目へ(画像・スライド2枚・PDF 2ページの5枚)、gg で最初へ、G で最後へ、数字 + gg でもその枚目へ
+  await press(page, '4', 'G');
+  await expect(page.getByRole('status')).toContainText('4 / 5 枚目');
+  await expect(win(page, 'deck.pdf')).toHaveClass(/maximized/);
+  await expect(win(page, 'deck.pdf').locator('.pdf-page')).toHaveAttribute('data-page', '1');
+  await press(page, 'g', 'g');
+  await expect(win(page, 'image.png')).toHaveClass(/maximized/);
+  await press(page, 'G');
+  await expect(win(page, 'deck.pdf').locator('.pdf-page')).toHaveAttribute('data-page', '2');
+  await press(page, '3', 'g', 'g');
+  await expect(win(page, 'deck.md')).toHaveClass(/maximized/);
+  await expect(slideFrame).toHaveAttribute('data-page', '2');
+  await press(page, 'Home');
+  await expect(win(page, 'image.png')).toHaveClass(/maximized/);
+  await press(page, '9', '9', 'G');
+  await expect(page.getByRole('status')).toContainText('5 / 5 枚目');
+  await press(page, '3', 'G');
   // Esc で抜けると、元の表示(最大化していない)に戻る
   await press(page, 'Escape');
   await expect(canvas).not.toHaveClass(/slide-mode/);
@@ -291,4 +335,106 @@ test('グループを出している間に新しく開いたウィンドウは�
   dew.run([join(dew.root, 'h264_aac.mp4')]);
   await expect(win(page, 'h264_aac.mp4')).toBeVisible();
   await expect(win(page, 'image.jpg')).toBeVisible();
+});
+
+// 最大化中は、裏に隠れたウィンドウを hjkl で選ばない(グループを並べているときは選べる)
+test('最大化中の h / j / k / l はほかのウィンドウを選ばずに知らせる', async ({ page, dew }) => {
+  await start(page, dew);
+  await openAll(page, ['image.png', 'image.jpg']);
+  const [a, b] = [win(page, 'image.png'), win(page, 'image.jpg')];
+  await press(page, 'w', '1', 'q', 'f');
+  await expect(a).toHaveClass(/maximized/);
+  await press(page, 'l');
+  await expect(page.getByRole('status')).toContainText('最大化中はほかのウィンドウが隠れています');
+  await expect(a).toHaveClass(/focused/);
+  await press(page, 'w', 'L', 'q');
+  await expect(taskbar(page).first()).toHaveText(/image\.png/);
+  // 元に戻すと選べる
+  await press(page, 'f', 'l');
+  await expect(b).toHaveClass(/focused/);
+  // グループを並べているときは、その中で選べる
+  await press(page, 'w', 'a', 'g', 'q', 'h');
+  await expect(a).toHaveClass(/focused/);
+});
+
+// ウィンドウ操作モードは右下の小さな札で示し、キーはヒントの帯に出す
+test('ウィンドウ操作モードの表示は小さな札とヒントの帯だけ', async ({ page, dew }) => {
+  await start(page, dew);
+  await openAll(page, ['image.png']);
+  await press(page, 'w');
+  const badge = page.getByTestId('window-mode');
+  await expect(badge).toBeVisible();
+  await expect(badge).toHaveText('ウィンドウ操作モード');
+  expect((await badge.boundingBox())!.height).toBeLessThan(60);
+  await expect(page.locator('.canvas-hints')).toContainText('グループ');
+  await press(page, 'q');
+  await expect(badge).toBeHidden();
+});
+
+// 比較ウィンドウの操作モードの h / l で、並べる・スライダー・差分を切り替える
+test('比較ウィンドウの h / l で表示を切り替える', async ({ page, dew }) => {
+  cpSync(join(dew.root, 'image.png'), join(dew.root, 'b.png'));
+  await start(page, dew);
+  for (const name of ['image.png', 'b.png']) {
+    await current(page).getByRole('option', { name, exact: true }).click();
+    await page.keyboard.press(' ');
+  }
+  await page.keyboard.press('c');
+  const cmp = page.getByTestId('compare-window');
+  await expect(cmp.getByRole('radio', { name: '並べる' })).toHaveAttribute('aria-checked', 'true');
+  // 開いた直後は操作モード
+  await press(page, 'l');
+  await expect(cmp.getByRole('radio', { name: 'スライダー' })).toHaveAttribute('aria-checked', 'true');
+  await press(page, 'l');
+  await expect(cmp.getByRole('radio', { name: '差分' })).toHaveAttribute('aria-checked', 'true');
+  await press(page, 'h', 'h', 'h');
+  await expect(cmp.getByRole('radio', { name: '差分' })).toHaveAttribute('aria-checked', 'true');
+  await expect(page.locator('.canvas-hints')).toContainText('比較の表示');
+});
+
+// Markdown の操作モードの H は、ウィンドウの中で前に見ていた文書へだけ戻る(Home へは戻らない)
+test('Markdown の H は、ウィンドウの中の前の文書がなければ何もしない', async ({ page, dew }) => {
+  writeFileSync(join(dew.root, 'a.md'), '# A\n\n[b](b.md)\n');
+  writeFileSync(join(dew.root, 'b.md'), '# B\n');
+  await start(page, dew);
+  await current(page).getByRole('option', { name: 'a.md', exact: true }).click();
+  await page.keyboard.press('Enter');
+  const doc = page.getByTestId('document-window');
+  await expect(doc.getByTestId('doc-body')).toContainText('A');
+  await expect(doc.getByRole('button', { name: /^戻る/ })).toBeDisabled();
+  await press(page, 'H');
+  await expect(page.getByRole('status')).toContainText('前に見ていた文書はありません');
+  await expect(page.getByTestId('canvas')).toBeVisible();
+  // リンクで移ったあとは戻れる
+  await press(page, 'f');
+  const hint = doc.getByTestId('link-hint').and(doc.locator('[data-href="b.md"]'));
+  await expect(hint).toBeVisible();
+  for (const ch of (await hint.textContent())!) await page.keyboard.press(ch);
+  await expect(doc.getByTestId('doc-body').locator('h1')).toHaveText('B');
+  await press(page, 'H');
+  await expect(doc.getByTestId('doc-body').locator('h1')).toHaveText('A');
+  await expect(page.getByTestId('canvas')).toBeVisible();
+});
+
+// タイルで小さくなった Markdown の下部のバーは、折り返してはみ出さない。文字コードはアイコンのボタン
+test('狭い Markdown のウィンドウでも下部のバーがはみ出さない', async ({ page, dew }) => {
+  writeFileSync(join(dew.root, 'note.md'), '# 見出し\n');
+  for (const n of [1, 2, 3, 4, 5]) cpSync(join(dew.root, 'image.png'), join(dew.root, `p${n}.png`));
+  await page.setViewportSize({ width: 1000, height: 700 });
+  await start(page, dew);
+  await openAll(page, ['note.md', 'p1.png', 'p2.png', 'p3.png', 'p4.png', 'p5.png']);
+  const bar = win(page, 'note.md').getByTestId('doc-status');
+  await expect(bar).toBeVisible();
+  expect((await win(page, 'note.md').boundingBox())!.width).toBeLessThan(460);
+  expect(await bar.evaluate((e) => e.scrollWidth <= e.clientWidth + 1)).toBe(true);
+  const enc = win(page, 'note.md').getByTestId('doc-encoding');
+  await expect(enc).toHaveAttribute('data-encoding', 'UTF-8');
+  await expect(enc).toHaveText('');
+  // ボタンが重ならない
+  const boxes = await bar.locator('button').evaluateAll((bs) => bs.map((b) => b.getBoundingClientRect()).map((r) => [r.left, r.top, r.right, r.bottom]));
+  for (let i = 0; i < boxes.length; i++)
+    for (let j = i + 1; j < boxes.length; j++) {
+      const [a, b] = [boxes[i]!, boxes[j]!];
+      expect(a[0]! < b[2]! - 1 && b[0]! < a[2]! - 1 && a[1]! < b[3]! - 1 && b[1]! < a[3]! - 1).toBe(false);
+    }
 });

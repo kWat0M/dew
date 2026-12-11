@@ -7,7 +7,7 @@ import { ja } from '../i18n/ja';
 import { Icon } from '../icons';
 
 /** キャンバスのキーから呼ぶ操作 */
-export type ImageApi = { toggleActual(): void; zoomBy(f: number): void; panBy(dx: number, dy: number): void };
+export type ImageApi = { toggleActual(): void; zoomBy(f: number): void; fit(): void; panBy(dx: number, dy: number): void };
 
 const MIN_SCALE = 1 / 32;
 const MAX_SCALE = 64;
@@ -15,18 +15,30 @@ const MAX_SCALE = 64;
 /**
  * 表示位置: scale が null ならフィット。centered なら中央に置く(位置は描画のたびに今の大きさから求めるので、
  * 画像の情報が届く前に切り替えても、ウィンドウの大きさが変わってもずれない)。
- * そうでなければ x, y が画像の左上の位置(表示領域の中の px)
+ * そうでなければ x, y が画像の左上の位置(表示領域の中の px)。
+ * rel はセットから戻した、フィットに対する倍率(拡大・縮小・移動するまでは、大きさが変わってもフィットに対する倍率を保つ)
  */
-type View = { scale: number | null; centered: boolean; x: number; y: number };
+type View = { scale: number | null; centered: boolean; x: number; y: number; rel?: number };
 const FIT: View = { scale: null, centered: true, x: 0, y: 0 };
 
 type Pixel = { x: number; y: number; v: number[] };
 
-export function ImageView({ path, api: apiRef, onError, onReady }: { path: string; api: Ref<ImageApi | null>; onError: (m: string) => void; onReady: () => void }) {
+type Props = {
+  path: string;
+  api: Ref<ImageApi | null>;
+  onError: (m: string) => void;
+  onReady: () => void;
+  /** 始めの倍率(フィットに対する倍率。ウィンドウのセットから戻すとき。21.2) */
+  zoom?: number;
+  /** 倍率を変えた(フィットに対する倍率。セットに入れる) */
+  onZoom?: (zoom: number) => void;
+};
+
+export function ImageView({ path, api: apiRef, onError, onReady, zoom, onZoom }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const [probe, setProbe] = useState<Probe | null>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
-  const [view, setView] = useState<View>(FIT);
+  const [view, setView] = useState<View>(zoom !== undefined && zoom !== 1 ? { ...FIT, rel: zoom } : FIT);
   const [pixel, setPixel] = useState<Pixel | null>(null);
   /** 8bit の画素値(表示した画像から読む)と、16bit の元の値(サーバから読む) */
   const rgba8 = useRef<Uint8ClampedArray | null>(null);
@@ -58,7 +70,15 @@ export function ImageView({ path, api: apiRef, onError, onReady }: { path: strin
   const w = probe?.width ?? 0;
   const h = probe?.height ?? 0;
   const fitScale = w && h && size.w && size.h ? Math.min(size.w / w, size.h / h) : 1;
-  const scale = view.scale ?? fitScale;
+  /** 倍率を変える(フィットに対する倍率を知らせる) */
+  const zoomTo = useCallback(
+    (v: View) => {
+      setView(v);
+      onZoom?.(v.scale === null ? 1 : Math.round((v.scale / fitScale) * 1000) / 1000);
+    },
+    [onZoom, fitScale],
+  );
+  const scale = view.rel !== undefined ? fitScale * view.rel : (view.scale ?? fitScale);
   const x = view.centered ? (size.w - w * scale) / 2 : view.x;
   const y = view.centered ? (size.h - h * scale) / 2 : view.y;
 
@@ -66,22 +86,23 @@ export function ImageView({ path, api: apiRef, onError, onReady }: { path: strin
   const zoomBy = useCallback(
     (f: number, cx = size.w / 2, cy = size.h / 2) => {
       const next = Math.max(MIN_SCALE, Math.min(MAX_SCALE, scale * f));
-      setView({ scale: next, centered: false, x: cx - ((cx - x) * next) / scale, y: cy - ((cy - y) * next) / scale });
+      zoomTo({ scale: next, centered: false, x: cx - ((cx - x) * next) / scale, y: cy - ((cy - y) * next) / scale });
     },
-    [scale, x, y, size],
+    [scale, x, y, size, zoomTo],
   );
   // 等倍は Windows の表示倍率を打ち消して、ディスプレイの1画素に合わせる(7.9)
   const actual = 1 / (window.devicePixelRatio || 1);
-  const toggleActual = useCallback(() => setView(view.scale === actual ? FIT : { scale: actual, centered: true, x: 0, y: 0 }), [view.scale, actual]);
+  const toggleActual = useCallback(() => zoomTo(view.scale === actual ? FIT : { scale: actual, centered: true, x: 0, y: 0 }), [view.scale, actual, zoomTo]);
+  const fit = useCallback(() => zoomTo(FIT), [zoomTo]);
   /** 表示位置を動かす(操作モードの hjkl)。フィットのままなら動かさない */
   const panBy = useCallback(
     (dx: number, dy: number) => {
-      if (view.scale === null) return;
-      setView({ scale: view.scale, centered: false, x: x + dx, y: y + dy });
+      if (view.scale === null && view.rel === undefined) return;
+      setView({ scale, centered: false, x: x + dx, y: y + dy });
     },
-    [view.scale, x, y],
+    [view.scale, view.rel, scale, x, y],
   );
-  useImperativeHandle(apiRef, () => ({ toggleActual, zoomBy, panBy }), [toggleActual, zoomBy, panBy]);
+  useImperativeHandle(apiRef, () => ({ toggleActual, zoomBy, fit, panBy }), [toggleActual, zoomBy, fit, panBy]);
 
   // ホイールで拡大・縮小(ページのスクロールを止めるため passive にしない)
   useEffect(() => {
@@ -190,10 +211,10 @@ export function ImageView({ path, api: apiRef, onError, onReady }: { path: strin
         <button type="button" className="icon-button small" title={ja.zoomIn} aria-label={ja.zoomIn} onClick={() => zoomBy(1.25)}>
           <Icon name="zoomIn" size={20} />
         </button>
-        <button type="button" className="text-button" onClick={() => setView(FIT)}>
+        <button type="button" className="text-button" onClick={fit}>
           {ja.zoomFit}
         </button>
-        <button type="button" className="text-button" onClick={() => setView({ scale: actual, centered: true, x: 0, y: 0 })}>
+        <button type="button" className="text-button" onClick={() => zoomTo({ scale: actual, centered: true, x: 0, y: 0 })}>
           {ja.zoomActual}
         </button>
       </footer>

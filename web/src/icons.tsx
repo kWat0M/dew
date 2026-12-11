@@ -49,6 +49,7 @@ import visibility from '@material-symbols/svg-400/rounded/visibility.svg?raw';
 import palette from '@material-symbols/svg-400/rounded/palette.svg?raw';
 import tune from '@material-symbols/svg-400/rounded/tune.svg?raw';
 import copy from '@material-symbols/svg-400/rounded/content_copy.svg?raw';
+import encoding from '@material-symbols/svg-400/rounded/translate.svg?raw';
 import arrowBack from '@material-symbols/svg-400/rounded/arrow_back.svg?raw';
 import arrowForward from '@material-symbols/svg-400/rounded/arrow_forward.svg?raw';
 import toc from '@material-symbols/svg-400/rounded/toc.svg?raw';
@@ -78,7 +79,7 @@ const svgs = {
   history, help, menu, power, tile, free, search, sync, compare, zoomIn, zoomOut, keyboard, record, stopRecord, article, table, copy,
   arrowBack, arrowForward, toc, textDecrease, textIncrease, arrowUp, arrowDown, dropDown,
   filter, filterOff, visibility, palette, tune, check, download, upload, camera, region, monitor, fileOpen, fileSave,
-  group, slideshow, pdf, text,
+  group, slideshow, pdf, text, encoding,
 };
 
 export type IconName = keyof typeof svgs;

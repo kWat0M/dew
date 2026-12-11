@@ -24,7 +24,8 @@ import type { CsvAction } from '../csv/keys';
 import type { Events } from '../api/events';
 import { SyncGroup } from './sync';
 import type { HintMode, OpWindow, Pager } from './op';
-import { ZOOM_MAX, ZOOM_MIN, type CanvasLayout } from './sets';
+import type { CanvasLayout } from './sets';
+import { docZoomStep, pdfZoomStep } from './zoom';
 import { captureCanvas, captureDomWhole, captureMediaWhole, captureWindow, copyPng, pngName, toBlob } from './snapshot';
 import type { CsvShot, ShotRange } from '../csv/tableShot';
 import { barItems, ShotBar, type BarItem, type ShotScope } from './ShotBar';
@@ -72,10 +73,10 @@ export type NormalAction =
   | PlayAction
   | { do: 'focusDir'; dir: Dir } | { do: 'operate' }
   | { do: 'maximize' } | { do: 'minimize' } | { do: 'all' } | { do: 'home' } | { do: 'select' } | { do: 'help' } | { do: 'history' }
-  | { do: 'windowMode' } | { do: 'sync' } | { do: 'autoHideBar' } | { do: 'compareMode' } | { do: 'globalMute' } | { do: 'input' } | { do: 'sendText' }
+  | { do: 'windowMode' } | { do: 'sync' } | { do: 'autoHideBar' } | { do: 'compareMode'; dir: 1 | -1 } | { do: 'globalMute' } | { do: 'input' } | { do: 'sendText' }
   | { do: 'record' } | { do: 'live' } | { do: 'escape' }
   | { do: 'copyWindow' } | { do: 'shot' }
-  | { do: 'page'; dir: 1 | -1 } | { do: 'winZoom'; f: number } | { do: 'slide' };
+  | { do: 'page'; dir: 1 | -1 } | { do: 'winZoom'; dir: 1 | -1 | 0 } | { do: 'slide' };
 
 /** ウィンドウ操作モードのキー */
 export type WindowAction =
@@ -96,7 +97,7 @@ export const normal: Record<string, NormalAction> = {
   f: { do: 'maximize' }, m: { do: 'minimize' }, K: { do: 'all' }, Tab: { do: 'home' }, '?': { do: 'help' },
   w: { do: 'windowMode' }, r: { do: 'history' }, s: { do: 'autoHideBar' }, M: { do: 'globalMute' }, R: { do: 'record' },
   y: { do: 'copyWindow' }, p: { do: 'shot' },
-  H: { do: 'page', dir: -1 }, L: { do: 'page', dir: 1 }, S: { do: 'slide' }, '+': { do: 'winZoom', f: 1.1 }, '-': { do: 'winZoom', f: 1 / 1.1 }, '=': { do: 'winZoom', f: 0 },
+  H: { do: 'page', dir: -1 }, L: { do: 'page', dir: 1 }, S: { do: 'slide' }, '+': { do: 'winZoom', dir: 1 }, '-': { do: 'winZoom', dir: -1 }, '=': { do: 'winZoom', dir: 0 },
   Escape: { do: 'escape' }, 'C-[': { do: 'escape' },
 };
 
@@ -110,8 +111,15 @@ export const playKeys: Record<string, NormalAction> = {
   b: { do: 'ab' }, m: { do: 'mute' }, z: { do: 'zoom' },
 };
 for (let n = 0; n <= 9; n++) playKeys[String(n)] = { do: 'percent', n };
-/** 操作モードのキー: 比較ウィンドウ(動画のキーに、表示の切り替えと画像の拡大・縮小) */
-export const compareKeys: Record<string, NormalAction> = { ...playKeys, c: { do: 'compareMode' }, '+': { do: 'zoomBy', f: 1.25 }, '-': { do: 'zoomBy', f: 0.8 } };
+/**
+ * 操作モードのキー: 比較ウィンドウ。h / l(と c)で表示(並べる・スライダー・差分)を切り替える。
+ * 動画の5秒の移動は ← / → で(j / l の組がばらばらにならないよう、j も使わない)。等倍 / フィット(z)はない
+ */
+export const compareKeys: Record<string, NormalAction> = {
+  ...Object.fromEntries(Object.entries(playKeys).filter(([k]) => !['j', 'l', 'z'].includes(k))),
+  h: { do: 'compareMode', dir: -1 }, l: { do: 'compareMode', dir: 1 }, c: { do: 'compareMode', dir: 1 },
+  '+': { do: 'zoomBy', f: 1.25 }, '-': { do: 'zoomBy', f: 0.8 },
+};
 /** 操作モードのキー: 画像(hjkl で表示位置を動かす) */
 const PAN = 80;
 export const imageKeys: Record<string, NormalAction> = {
@@ -172,7 +180,7 @@ export const playCommands: CommandDef<NormalAction>[] = [
   { id: { do: 'ab' }, key: 'b', label: 'A-B ループ' }, { id: { do: 'mute' }, key: 'm', label: 'ミュート' },
   { id: { do: 'zoom' }, key: 'z', label: '等倍 / フィット' },
   { id: { do: 'zoomBy', f: 1.25 }, key: '+', label: '画像を拡大' }, { id: { do: 'zoomBy', f: 0.8 }, key: '-', label: '画像を縮小' },
-  { id: { do: 'compareMode' }, key: 'c', label: '比較の表示を切替' },
+  { id: { do: 'compareMode', dir: 1 }, key: 'c', label: '比較の表示を切替' },
 ];
 export const canvasCommands: CommandDef<NormalAction>[] = [
   { id: { do: 'operate' }, key: 'i', label: '操作モード' }, { id: { do: 'escape' }, key: 'Esc', label: '操作モードを抜ける' },
@@ -185,8 +193,8 @@ export const canvasCommands: CommandDef<NormalAction>[] = [
   { id: { do: 'copyWindow' }, key: 'y', label: 'ウィンドウ全体を画像としてコピー' },
   { id: { do: 'shot' }, key: 'p', label: 'スクリーンショットモード(画像の保存・コピー)' },
   { id: { do: 'page', dir: -1 }, key: 'H', label: '前のページ' }, { id: { do: 'page', dir: 1 }, key: 'L', label: '次のページ' },
-  { id: { do: 'winZoom', f: 1.1 }, key: '+', label: 'ウィンドウの表示倍率を拡大' }, { id: { do: 'winZoom', f: 1 / 1.1 }, key: '-', label: 'ウィンドウの表示倍率を縮小' },
-  { id: { do: 'winZoom', f: 0 }, key: '=', label: 'ウィンドウの表示倍率を元に戻す' },
+  { id: { do: 'winZoom', dir: 1 }, key: '+', label: 'ウィンドウの中身を拡大' }, { id: { do: 'winZoom', dir: -1 }, key: '-', label: 'ウィンドウの中身を縮小' },
+  { id: { do: 'winZoom', dir: 0 }, key: '=', label: 'ウィンドウの中身の大きさを元に戻す' },
   { id: { do: 'slide' }, key: 'S', label: 'スライドモード' },
   { id: { do: 'input' }, key: 'i', label: '入力モード(ライブ)' }, { id: { do: 'sendText' }, key: 'I', label: '文字列を送る(ライブ)' },
   { id: { do: 'record' }, key: 'R', label: '録画の開始 / 停止(ライブ)' }, { id: { do: 'live' }, key: 'G', label: 'ライブへ戻る(巻き戻し中)' },
@@ -477,7 +485,7 @@ export function Canvas(p: Props) {
       case 'doc': own = paged.has(lead.id) ? H.slideDoc : H.doc; break;
       case 'csv': own = H.csv; break;
       case 'pdf': own = H.pdf; break;
-      case 'compare': own = [...H.video, ...H.compare]; break;
+      case 'compare': own = lead.members!.some((m) => m.media === 'video') ? [...H.compare, ...H.compareVideo] : H.compare; break;
       case 'image': own = H.image; break;
       case 'video': own = H.video; break;
       case 'live':
@@ -723,11 +731,14 @@ export function Canvas(p: Props) {
   const [slide, setSlide] = useState<{ stage: number | null; maximized: number | null; focused: number | null } | null>(null);
   /** ブラウザの全画面にできたか(全画面を抜けたら、スライドモードも抜ける) */
   const slideFs = useRef(false);
+  /** スライドモードで打ちかけの番号(数字 + G でその枚目へ)と、g を1回押したところか(gg で最初へ) */
+  const slideTyped = useRef({ count: '', g: false });
   const startSlide = () => {
     if (!pages.length) return p.onMessage(ja.noPages);
     exitOp();
     setWindowMode(false);
     setSlide({ stage, maximized, focused: p.focused });
+    slideTyped.current = { count: '', g: false };
     const cur = currentPage();
     const item = pages[cur < 0 ? 0 : cur]!;
     showPage(item);
@@ -776,11 +787,46 @@ export function Canvas(p: Props) {
     const pager = next.group ? undefined : pagers.current.get(next.id);
     if (pager) pager.go(dir > 0 ? 0 : pager.count() - 1);
   };
+  /** スライドの1枚ずつの並び: ページ(ウィンドウ・グループ)を、ファイルの中のページ(スライド用 Markdown・PDF)に開いたもの */
+  const slideList = () =>
+    pages.flatMap((page): { page: Win; inner: number | null }[] => {
+      const pager = page.group ? undefined : pagers.current.get(page.id);
+      if (!pager) return [{ page, inner: null }];
+      return Array.from({ length: Math.max(1, pager.count()) }, (_, inner) => ({ page, inner }));
+    });
+  /** n 枚目(0 から)へ。範囲の外なら端へ */
+  const slideJump = (n: number) => {
+    const list = slideList();
+    const i = Math.max(0, Math.min(list.length - 1, n));
+    const to = list[i];
+    if (!to) return;
+    showPage(to.page);
+    if (to.inner !== null) pagers.current.get(to.page.id)?.go(to.inner);
+    p.onMessage(ja.slideAt(i + 1, list.length));
+  };
   const slideKey = (key: string) => {
+    // 数字 + G でその枚目へ、gg・Home で最初へ、G・End で最後へ(数字 + gg でもその枚目へ)
+    const typed = slideTyped.current;
+    if (/^[0-9]$/.test(key) && !typed.g) {
+      typed.count += key;
+      return;
+    }
+    slideTyped.current = { count: '', g: false };
+    const count = typed.count ? Number(typed.count) : null;
+    if (key === 'g') {
+      if (!typed.g) {
+        slideTyped.current = { count: typed.count, g: true };
+        return;
+      }
+      return slideJump(count === null ? 0 : count - 1);
+    }
+    if (key === 'G') return slideJump(count === null ? Infinity : count - 1);
+    if (key === 'Home') return slideJump(0);
+    if (key === 'End') return slideJump(Infinity);
     if (isLeaveKey(key)) return endSlide();
     if (['L', 'l', 'ArrowRight', 'ArrowDown', ' ', 'PageDown', 'Enter'].includes(key)) return slideStep(1);
     if (['H', 'h', 'ArrowLeft', 'ArrowUp', 'PageUp', 'Backspace'].includes(key)) return slideStep(-1);
-    if (key === '+' || key === '-' || key === '=') return zoomWindow(key === '+' ? 1.1 : key === '-' ? 1 / 1.1 : 0);
+    if (key === '+' || key === '-' || key === '=') return zoomWindow(key === '+' ? 1 : key === '-' ? -1 : 0);
     // k: 出している動画を再生 / 停止
     if (key === 'k') {
       const cur = pages[currentPage()];
@@ -791,11 +837,20 @@ export function Canvas(p: Props) {
   const groupName = (g: Win) => g.title || g.group!.map((id) => ws.find((w) => w.id === id)).filter((w): w is Win => !!w).map((w) => w.title || defaultName(w)).join(' + ');
   /** グループの名前を変えている間の入力 */
   const [groupRename, setGroupRename] = useState<{ id: number; value: string } | null>(null);
-  /** ウィンドウの表示倍率(21.2)。f が 0 なら元に戻す */
-  const zoomWindow = (f: number) => {
+  /**
+   * ウィンドウの表示倍率(21.2)。ウィンドウごとの拡大・縮小を使う: 文書は文字の大きさ、PDF は倍率、画像は倍率(= でフィット)。
+   * dir が 0 なら元に戻す。ほかの種類は拡大・縮小できないと知らせる
+   */
+  const zoomWindow = (dir: 1 | -1 | 0) => {
     const w = ws.find((x) => x.id === p.focused);
     if (!w) return p.onMessage(ja.snapNoWindow);
-    const z = f === 0 ? 1 : Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, Math.round((w.zoom ?? 1) * f * 100) / 100));
+    const kind = kindOf(w);
+    if (kind === 'image') {
+      const a = apis.current.get(w.id);
+      return dir === 0 ? a?.zoomFit?.() : a?.zoomBy?.(dir > 0 ? 1.25 : 0.8);
+    }
+    if (kind !== 'doc' && kind !== 'pdf') return p.onMessage(ja.noZoom);
+    const z = kind === 'doc' ? docZoomStep(w.zoom, dir) : pdfZoomStep(w.zoom, dir);
     p.onZoom(w.id, z);
     p.onMessage(ja.winZoomed(Math.round(z * 100)));
   };
@@ -872,18 +927,28 @@ export function Canvas(p: Props) {
         if (!focusedLive) return p.onMessage(ja.recordNeedsLive);
         return (apis.current.get(focusedLive.id) as LiveApi | null | undefined)?.toggleRecord?.();
       case 'live': return targets().forEach((t) => (t as LiveApi).goLive?.());
-      case 'compareMode': return focusedApi()?.cycleMode?.();
+      case 'compareMode': return focusedApi()?.cycleMode?.(a.dir);
       case 'escape': return exitOp();
       case 'copyWindow':
         if (p.focused === null) return p.onMessage(ja.snapNoWindow);
         return copyWindow(p.focused);
       case 'shot': return startShot();
       case 'page': return turnPage(a.dir);
-      case 'winZoom': return zoomWindow(a.f);
+      case 'winZoom': return zoomWindow(a.dir);
       case 'slide': return startSlide();
       default:
         return runPlay(a);
     }
+  };
+
+  /**
+   * 最大化中は、ほかのウィンドウが裏に隠れていて見えないので、hjkl で選ぶ・入れ替えるのをやめて知らせる
+   * (グループを出しているときは、並んでいるグループのウィンドウの間で選べる)
+   */
+  const coveredByMax = () => {
+    if (stageMembers || maximized === null || !shown.some((w) => w.id === maximized) || shown.length < 2) return false;
+    p.onMessage(ja.maximizedNoMove);
+    return true;
   };
 
   const runWindow = (a: WindowAction) => {
@@ -894,6 +959,7 @@ export function Canvas(p: Props) {
         return w && focus(w.id);
       }
       case 'focusDir': {
+        if (coveredByMax()) return;
         const n = neighbor(shownRects, shownIndex, a.dir);
         return n !== null && p.onFocus(shown[n]!.id);
       }
@@ -905,6 +971,7 @@ export function Canvas(p: Props) {
           return updateFree(f, (r) => ({ ...r, x: r.x + d[0]!, y: r.y + d[1]! }));
         }
         // タイル配置では、その方向の隣と入れ替える
+        if (coveredByMax()) return;
         const n = neighbor(shownRects, shownIndex, a.dir);
         if (n === null) return;
         return swap(f, shown[n]!.id);
@@ -1506,7 +1573,9 @@ export function Canvas(p: Props) {
   // タブバー(4.2)。上部に横並び、または左端に縦並びで普段は隠す
   const taskbar = (
         <div className={`chips ${tabbar}`} role="tablist" aria-label={ja.taskbar} data-testid="taskbar">
-          {items.map((w) =>
+          {/* グループに入れたウィンドウのタブは出さず、グループのタブにまとめる(タイルには出す)。最小化したものは戻せるよう出す。
+              幅の狭い画面ではタブでしか切り替えられないので出す */}
+          {items.filter((w) => w.group || !grouped.has(w.id) || minimized.has(w.id) || compact).map((w) =>
             w.group ? (
               <button
                 key={w.id}
@@ -1641,7 +1710,6 @@ export function Canvas(p: Props) {
             maximized: compact ? w.id === p.focused : !stageMembers && maximized === w.id,
             minimized: compact ? w.id !== p.focused : stageMembers ? !stageMembers.includes(w) : minimized.has(w.id),
             free: !compact && !stageMembers && mode === 'free' && shown.length > 1 && maximized !== w.id,
-            zoom: w.zoom,
             dropTarget: reorder?.target === w.id,
             onFocus: () => focusOnly(w.id),
             onActivate: () => activate(w.id),
@@ -1705,6 +1773,8 @@ export function Canvas(p: Props) {
                 {...frame}
                 path={w.path}
                 slide={slide !== null}
+                zoom={w.zoom}
+                onZoom={(z) => p.onZoom(w.id, z)}
                 onOp={registerOp}
                 onPager={(x) => onPager(w.id, x)}
               />
@@ -1731,6 +1801,8 @@ export function Canvas(p: Props) {
                 onOpenDir={p.onOpenDir}
                 onMessage={p.onMessage}
                 onPager={(x) => onPager(w.id, x)}
+                zoom={w.zoom}
+                onZoom={(z) => p.onZoom(w.id, z)}
               />
             );
           return w.members ? (
@@ -1747,24 +1819,30 @@ export function Canvas(p: Props) {
               onError={p.onError}
             />
           ) : (
-            <PlayerWindow key={w.id} {...frame} id={w.id} path={w.path} media={w.media} audible={audible} onHasAudio={onHasAudio} api={register} />
+            <PlayerWindow
+              key={w.id}
+              {...frame}
+              id={w.id}
+              path={w.path}
+              media={w.media}
+              audible={audible}
+              onHasAudio={onHasAudio}
+              api={register}
+              zoom={w.zoom}
+              onZoom={(z) => p.onZoom(w.id, z)}
+            />
           );
         })}
       </div>
+      {/* ウィンドウ操作モードは、右下の小さな札で示す。キーはほかのモードと同じくヒントの帯とキー一覧に出す */}
       {windowMode && (
-        <div className="which-key" role="dialog" aria-label={ja.windowMode} data-testid="window-mode">
+        <div className="which-key" role="group" aria-label={ja.windowMode} data-testid="window-mode">
           <div className="which-key-title">
             {ja.windowMode}
             <button type="button" className="icon-button small" title={ja.close} aria-label={ja.close} onClick={() => setWindowMode(false)}>
               <Icon name="close" size={18} />
             </button>
           </div>
-          {windowHelp.map(([k, d]) => (
-            <div key={k} className="which-key-row">
-              <kbd>{k}</kbd>
-              <span>{d}</span>
-            </div>
-          ))}
         </div>
       )}
       {groupRename && (

@@ -70,8 +70,8 @@ describe('ウィンドウのセット', () => {
       { id: 21, path: '', media: 'other', group: [10, 12], title: '比べる' },
     ]);
     // 壊れたグループ・範囲外の番号は読み飛ばし、倍率は範囲に収める
-    const odd = parseSet('{"format":"dew-canvas","version":1,"layout":"tile","windows":[{"path":"/a","media":"image","zoom":9}],"groups":[{"at":0,"members":[5]},{"members":[0,0]}]}');
-    expect(odd.windows[0]!.zoom).toBe(3);
+    const odd = parseSet('{"format":"dew-canvas","version":1,"layout":"tile","windows":[{"path":"/a","media":"image","zoom":99}],"groups":[{"at":0,"members":[5]},{"members":[0,0]}]}');
+    expect(odd.windows[0]!.zoom).toBe(64);
     expect(odd.groups).toEqual([{ at: 1, members: [0] }]);
   });
 

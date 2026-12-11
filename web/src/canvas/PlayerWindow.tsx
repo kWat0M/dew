@@ -26,10 +26,12 @@ export type PlayerApi = {
   toggleMute(): void;
   toggleZoom(): void;
   fullscreen(): void;
-  /** 比較ウィンドウの表示を切り替える(c) */
-  cycleMode?(): void;
+  /** 比較ウィンドウの表示を前 / 次へ切り替える(h / l・c) */
+  cycleMode?(dir: 1 | -1): void;
   /** 画像の拡大・縮小(+ / -) */
   zoomBy?(f: number): void;
+  /** 画像をフィットに戻す(ノーマルモードの =。21.2) */
+  zoomFit?(): void;
   /** 画像の表示位置を動かす(操作モードの hjkl) */
   panBy?(dx: number, dy: number): void;
 };
@@ -43,11 +45,14 @@ type Props = FrameProps & {
   /** 音声があるか分かったとき(変わらない関数を渡す) */
   onHasAudio: (id: number, has: boolean) => void;
   api: Ref<PlayerApi | null>;
+  /** 画像の倍率(フィットに対する倍率。ウィンドウの表示倍率としてセットに入れる。21.2)と、変えたとき */
+  zoom?: number;
+  onZoom?: (zoom: number) => void;
 };
 
 type Status = { kind: 'loading' } | { kind: 'ready' } | { kind: 'error'; message: string };
 
-export function PlayerWindow({ api: apiRef, ...p }: Props) {
+export function PlayerWindow({ api: apiRef, zoom: imageZoom, onZoom, ...p }: Props) {
   const video = useRef<HTMLVideoElement>(null);
   const win = useRef<HTMLElement>(null);
   /**
@@ -164,6 +169,7 @@ export function PlayerWindow({ api: apiRef, ...p }: Props) {
     toggleMute: () => setMuted((m) => !m),
     toggleZoom: () => (imageApi.current ? imageApi.current.toggleActual() : setZoom((z) => (z === 'fit' ? 'actual' : 'fit'))),
     zoomBy: (f) => imageApi.current?.zoomBy(f),
+    zoomFit: () => imageApi.current?.fit(),
     panBy: (dx, dy) => imageApi.current?.panBy(dx, dy),
     fullscreen: () => {
       if (document.fullscreenElement) void document.exitFullscreen();
@@ -195,7 +201,8 @@ export function PlayerWindow({ api: apiRef, ...p }: Props) {
         }}
       >
         {p.media === 'image' ? (
-          <ImageView path={p.path} api={imageApi} onError={fail} onReady={() => setStatus({ kind: 'ready' })} />        ) : (
+          <ImageView path={p.path} api={imageApi} zoom={imageZoom} onZoom={onZoom} onError={fail} onReady={() => setStatus({ kind: 'ready' })} />
+        ) : (
           <video
             ref={video}
             playsInline
