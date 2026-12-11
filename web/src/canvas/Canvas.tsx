@@ -11,7 +11,7 @@ import { isLeaveKey, KeySequence } from '../keys';
 import { useCompact } from '../useCompact';
 import { useKeys } from '../useKeys';
 import { useStable } from '../useStable';
-import { cascade, neighbor, tile, type Dir, type Rect } from './layout';
+import { cascade, GRID_MAX, neighbor, tile, type Dir, type Grid, type Rect } from './layout';
 import { CompareWindow, type CompareMode, type Member } from './CompareWindow';
 import { LiveAudioMix, useLiveSound } from './liveAudio';
 import { LiveWindow, type LiveApi, type LiveInfo } from './LiveWindow';
@@ -41,11 +41,30 @@ import './Canvas.css';
  * キャンバスのタスクバーの1項目: ウィンドウか、グループ(21.3)。グループは group にウィンドウの ID を持ち、path は空。
  * zoom はウィンドウの表示倍率(21.2)
  */
-export type Win = { id: number; path: string; media: MediaKind; members?: Member[]; live?: LiveInfo; doc?: number; title?: string; compareMode?: CompareMode; group?: number[]; zoom?: number };
+export type Win = {
+  id: number;
+  path: string;
+  media: MediaKind;
+  members?: Member[];
+  live?: LiveInfo;
+  doc?: number;
+  title?: string;
+  compareMode?: CompareMode;
+  group?: number[];
+  zoom?: number;
+  /** スライド用 Markdown の1ページだけを出すウィンドウ(キャンバスに広げたもの。21.7)。ページの番号(0 始まり) */
+  slide?: number;
+  /** スライド用 Markdown をスライドとして出す(21.5) */
+  deck?: boolean;
+  /** グループのタイルの列と行の数(21.8) */
+  grid?: Grid;
+};
 
 /** 名前を付けていないときの名前(ライブはアプリのウィンドウ名、比較はファイル名を並べたもの) */
 export function defaultName(w: Win): string {
-  return w.live ? w.live.title || ja.liveUntitled : w.members ? ja.compareTitle(w.members.map((m) => basename(m.path))) : basename(w.path);
+  if (w.live) return w.live.title || ja.liveUntitled;
+  if (w.members) return ja.compareTitle(w.members.map((m) => basename(m.path)));
+  return w.slide !== undefined ? ja.slideSection(basename(w.path), w.slide + 1) : basename(w.path);
 }
 
 /** 再生のキー(操作モードのウィンドウ、なければ選択中かフォーカス中のウィンドウに効く) */
@@ -76,7 +95,7 @@ export type NormalAction =
   | { do: 'windowMode' } | { do: 'sync' } | { do: 'autoHideBar' } | { do: 'compareMode'; dir: 1 | -1 } | { do: 'globalMute' } | { do: 'input' } | { do: 'sendText' }
   | { do: 'record' } | { do: 'live' } | { do: 'escape' }
   | { do: 'copyWindow' } | { do: 'shot' }
-  | { do: 'page'; dir: 1 | -1 } | { do: 'winZoom'; dir: 1 | -1 | 0 } | { do: 'slide' };
+  | { do: 'page'; dir: 1 | -1 } | { do: 'winZoom'; dir: 1 | -1 | 0 } | { do: 'slide' } | { do: 'compareArrow'; dir: 1 | -1 };
 
 /** ウィンドウ操作モードのキー */
 export type WindowAction =
@@ -84,7 +103,8 @@ export type WindowAction =
   | { do: 'select' } | { do: 'selectAll' } | { do: 'grow'; f: number } | { do: 'equalize' } | { do: 'layout' }
   | { do: 'minimize' } | { do: 'maximize' } | { do: 'only' } | { do: 'close' } | { do: 'closeAll' } | { do: 'fitApp' } | { do: 'exit' }
   | { do: 'rename' } | { do: 'exportSet' } | { do: 'importSet' }
-  | { do: 'group' } | { do: 'ungroup' } | { do: 'movePage'; dir: 1 | -1 };
+  | { do: 'group' } | { do: 'ungroup' } | { do: 'movePage'; dir: 1 | -1 }
+  | { do: 'compare' } | { do: 'grid' } | { do: 'exportSlides' };
 
 /**
  * キャンバスのノーマルモードのキー(5.3)。hjkl でウィンドウを選び、i / Enter で操作モードに入る。
@@ -113,11 +133,13 @@ export const playKeys: Record<string, NormalAction> = {
 for (let n = 0; n <= 9; n++) playKeys[String(n)] = { do: 'percent', n };
 /**
  * 操作モードのキー: 比較ウィンドウ。h / l(と c)で表示(並べる・スライダー・差分)を切り替える。
- * 動画の5秒の移動は ← / → で(j / l の組がばらばらにならないよう、j も使わない)。等倍 / フィット(z)はない
+ * ← / → は、スライダーの表示では境目を動かし、ほかの表示では動画の5秒の移動
+ * (j / l の組がばらばらにならないよう、j も使わない)。等倍 / フィット(z)はない
  */
 export const compareKeys: Record<string, NormalAction> = {
   ...Object.fromEntries(Object.entries(playKeys).filter(([k]) => !['j', 'l', 'z'].includes(k))),
   h: { do: 'compareMode', dir: -1 }, l: { do: 'compareMode', dir: 1 }, c: { do: 'compareMode', dir: 1 },
+  ArrowLeft: { do: 'compareArrow', dir: -1 }, ArrowRight: { do: 'compareArrow', dir: 1 },
   '+': { do: 'zoomBy', f: 1.25 }, '-': { do: 'zoomBy', f: 0.8 },
 };
 /** 操作モードのキー: 画像(hjkl で表示位置を動かす) */
@@ -140,6 +162,7 @@ export const windowKeys: Record<string, WindowAction> = {
   '+': { do: 'grow', f: 1.1 }, '-': { do: 'grow', f: 1 / 1.1 }, '=': { do: 'equalize' }, t: { do: 'layout' },
   m: { do: 'minimize' }, f: { do: 'maximize' }, o: { do: 'only' }, x: { do: 'close' }, X: { do: 'closeAll' }, r: { do: 'fitApp' }, n: { do: 'rename' },
   E: { do: 'exportSet' }, O: { do: 'importSet' }, g: { do: 'group' }, G: { do: 'ungroup' }, '<': { do: 'movePage', dir: -1 }, '>': { do: 'movePage', dir: 1 },
+  c: { do: 'compare' }, '#': { do: 'grid' }, M: { do: 'exportSlides' },
   q: { do: 'exit' }, Escape: { do: 'exit' }, 'C-[': { do: 'exit' },
 };
 for (let n = 1; n <= 9; n++) windowKeys[String(n)] = { do: 'focusN', n };
@@ -214,6 +237,8 @@ export const windowCommands: CommandDef<WindowAction>[] = [
   { id: { do: 'exportSet' }, key: 'w E', label: 'ウィンドウのセットを書き出す' }, { id: { do: 'importSet' }, key: 'w O', label: 'ウィンドウのセットを読み込む' },
   { id: { do: 'group' }, key: 'w g', label: 'グループを作る' }, { id: { do: 'ungroup' }, key: 'w G', label: 'グループを解く' },
   { id: { do: 'movePage', dir: -1 }, key: 'w <', label: 'ページを前へ' }, { id: { do: 'movePage', dir: 1 }, key: 'w >', label: 'ページを後ろへ' },
+  { id: { do: 'compare' }, key: 'w c', label: '選択中のウィンドウを比較' }, { id: { do: 'grid' }, key: 'w #', label: 'タイルの列と行の数' },
+  { id: { do: 'exportSlides' }, key: 'w M', label: 'スライド用 Markdown に書き出す' },
 ];
 
 /** 操作パネルの上に出す、画面にボタンがない操作 */
@@ -230,8 +255,8 @@ export const quickPlayCommands: CommandDef<NormalAction>[] = [
 export const windowHelp: [string, string][] = [
   ['1–9', ja.wFocusN], ['h/j/k/l', ja.wFocusDir], ['H/J/K/L', ja.wMoveDir], ['Space', ja.wSelect], ['a', ja.wSelectAll],
   ['+ / -', `${ja.wGrow} / ${ja.wShrink}`], ['=', ja.wEqualize], ['t', ja.wLayout], ['m', ja.minimize], ['f', ja.wMaximize],
-  ['g', ja.wGroup], ['G', ja.wUngroup], ['< / >', ja.wMovePage],
-  ['n', ja.wRename], ['E', ja.wExportSet], ['O', ja.wImportSet], ['o', ja.wOnly], ['x', ja.wClose], ['X', ja.wCloseAll], ['r', ja.wFitApp],
+  ['g', ja.wGroup], ['G', ja.wUngroup], ['< / >', ja.wMovePage], ['c', ja.wCompare], ['#', ja.wGrid],
+  ['n', ja.wRename], ['E', ja.wExportSet], ['M', ja.wExportSlides], ['O', ja.wImportSet], ['o', ja.wOnly], ['x', ja.wClose], ['X', ja.wCloseAll], ['r', ja.wFitApp],
   ['q', ja.windowModeExit],
 ];
 
@@ -315,6 +340,16 @@ type Props = {
   onUngroup: (id: number) => void;
   /** ウィンドウの表示倍率(21.2) */
   onZoom: (id: number, zoom: number) => void;
+  /** グループのタイルの列と行の数を変えた(21.8) */
+  onGroupGrid: (id: number, grid: Grid | undefined) => void;
+  /** 選んだウィンドウのファイルを比較ウィンドウで開く(21.9) */
+  onCompare: (files: { path: string; media: MediaKind }[]) => void;
+  /** スライド用 Markdown に書き出す(21.7) */
+  onExportSlides: () => void;
+  /** スライド用 Markdown をキャンバスに広げる(21.7) */
+  onExpandSlides: (path: string) => void;
+  /** スライド用 Markdown をスライドとして出すかを変えた(21.5) */
+  onDeck: (id: number, deck: boolean) => void;
   /** 同期再生と配置(操作パネルの設定のチェックボックスに出す。21.1) */
   onView: (v: { synced: boolean; free: boolean }) => void;
 };
@@ -325,6 +360,8 @@ export function Canvas(p: Props) {
   const [mode, setMode] = useState<'tile' | 'free'>('tile');
   const [free, setFree] = useState(new Map<number, Rect>());
   const [maximized, setMaximized] = useState<number | null>(null);
+  /** タイルの列と行の数(21.8。キャンバス全体。グループはグループごとに持つ) */
+  const [grid, setGrid] = useState<Grid | undefined>(undefined);
   // 幅の狭い画面では、ウィンドウを1つずつ全画面で出し、タブで切り替える(18.2)
   const compact = useCompact();
   const tabbar = compact ? 'top' : p.tabbar;
@@ -387,8 +424,13 @@ export function Canvas(p: Props) {
   const [stage, setStage] = useState<number | null>(null);
   const stageGroup = stage === null ? undefined : groups.find((g) => g.id === stage);
   const stageMembers = stageGroup ? stageGroup.group!.map((id) => ws.find((w) => w.id === id)).filter((w): w is Win => !!w) : null;
-  /** H / L で出すために最小化から出したウィンドウ(別のページへ移ると最小化に戻す) */
-  const fromMin = useRef(new Set<number>());
+  /**
+   * 最大画面モード(21.2): ウィンドウを最大化しているか、グループを出している。タスクバーにはページ(ウィンドウ・グループ)を並べ、
+   * h / l でページを送る。でなければタイルモード(タスクバーにはウィンドウを並べ、hjkl でウィンドウを選ぶ)。幅の狭い画面は使わない
+   */
+  const fullView = !compact && (stageGroup !== undefined || (maximized !== null && ws.some((w) => w.id === maximized)));
+  /** セットを読み込んで出したグループ(読み込んだウィンドウが増えても、グループの表示を解かない) */
+  const [keepStage, setKeepStage] = useState(false);
   /**
    * 操作モード(5.1)のウィンドウ。空ならノーマルモード。先頭はフォーカス中のウィンドウで、選択中の同じ種類の
    * ウィンドウがあれば続けて並ぶ(まとめて操作する。ADR 0030)
@@ -473,7 +515,7 @@ export function Canvas(p: Props) {
       const now: Record<string, string> = {
         ...(hideBar && { s: ja.hintBarShow }),
         ...(p.globalMuted && { M: ja.hintUnmute }),
-        ...(p.focused !== null && maximized === p.focused && { f: ja.hintRestore }),
+        ...(fullView && { f: ja.hintRestore, 'h/j/k/l': ja.hintFullMove }),
         ...(focusedWin?.live?.recording && { R: ja.hintRecordStop }),
       };
       return H.normal.map(([k, l]) => [k, now[k] ?? l]);
@@ -482,7 +524,7 @@ export function Canvas(p: Props) {
     if (liveInput) return H.input;
     let own: [string, string][];
     switch (kindOf(lead)) {
-      case 'doc': own = paged.has(lead.id) ? H.slideDoc : H.doc; break;
+      case 'doc': own = lead.slide !== undefined ? H.slideSection : paged.has(lead.id) ? H.slideDoc : H.doc; break;
       case 'csv': own = H.csv; break;
       case 'pdf': own = H.pdf; break;
       case 'compare': own = lead.members!.some((m) => m.media === 'video') ? [...H.compare, ...H.compareVideo] : H.compare; break;
@@ -537,17 +579,20 @@ export function Canvas(p: Props) {
     setLastIds(ids);
     const alive = (s: Set<number>) => new Set([...s].filter((id) => ws.some((w) => w.id === id)));
     setSelected(alive);
-    setMinimized(alive);
+    // 最小化にはグループも入る
+    setMinimized((s) => new Set([...s].filter((id) => items.some((w) => w.id === id))));
     if (maximized !== null && !ws.some((w) => w.id === maximized)) setMaximized(null);
     if (stage !== null && !stageGroup) setStage(null);
     // グループを出している間に開いたウィンドウは、グループの表示を解いて出す(新しく開いたものが隠れないように)
     const before = new Set(lastIds.split(','));
-    if (stage !== null && ws.some((w) => !before.has(String(w.id)))) setStage(null);
+    if (keepStage) setKeepStage(false);
+    else if (stage !== null && ws.some((w) => !before.has(String(w.id)))) setStage(null);
   }
 
-  // グループを出している間は、そのウィンドウだけをキャンバス全体にタイルで並べる(最小化していても出す)
-  const shown = stageMembers ?? ws.filter((w) => !minimized.has(w.id));
-  const tiles = tile(shown.length, size.w, size.h);
+  // グループを出している間は、そのウィンドウだけをキャンバス全体にタイルで並べる(最小化していても出す)。
+  // 最大化しているウィンドウは、最小化していても出す(H / L で出しても最小化は解かない。21.2)
+  const shown = stageMembers ?? ws.filter((w) => !minimized.has(w.id) || w.id === maximized);
+  const tiles = tile(shown.length, size.w, size.h, stageGroup ? stageGroup.grid : grid);
   const full: Rect = { x: 0, y: 0, w: size.w, h: size.h };
   const rectOf = new Map<number, Rect>();
   shown.forEach((w, i) => {
@@ -658,22 +703,37 @@ export function Canvas(p: Props) {
   };
 
   const minimize = (id: number) => {
-    fromMin.current.delete(id);
+    // 最大画面モードでは、今のページ(そのウィンドウか、それを出しているグループ)を最小化して次のページへ
+    if (fullView) {
+      const page = pages[currentPage()];
+      if (page && (page.id === id || stageMembers?.some((w) => w.id === id))) return minimizePage(page);
+    }
     setMinimized((s) => new Set(s).add(id));
     if (maximized === id) setMaximized(null);
     // フォーカスは表示中の別のウィンドウへ
     if (p.focused === id) p.onFocus(shown.filter((w) => w.id !== id).at(-1)?.id ?? null);
   };
+  const unminimize = (id: number) =>
+    setMinimized((s) => {
+      if (!s.has(id)) return s;
+      const n = new Set(s);
+      n.delete(id);
+      return n;
+    });
+
+  /** 最大画面モードを抜けてタイルモードへ。フォーカスは、見えていればそのまま、隠れるなら表示中の最後のウィンドウへ */
+  const leaveFull = (focusTo = p.focused) => {
+    setStage(null);
+    setMaximized(null);
+    const visible = (id: number | null) => id !== null && ws.some((w) => w.id === id) && !minimized.has(id);
+    p.onFocus(visible(focusTo) ? focusTo : (ws.filter((w) => !minimized.has(w.id)).at(-1)?.id ?? null));
+  };
 
   const toggleMaximize = (id: number) => {
-    // グループを出しているときは、それを解いて元の表示へ
-    if (stageGroup) {
-      leavePage();
-      setStage(null);
-      return p.onFocus(id);
-    }
-    if (maximized === id) leavePage();
-    setMaximized((m) => (m === id ? null : id));
+    // 最大画面モード(グループを出しているときも)は、それを解いて元の表示へ
+    if (stageGroup || maximized === id) return leaveFull(id);
+    unminimize(id);
+    setMaximized(id);
     p.onFocus(id);
   };
 
@@ -686,46 +746,57 @@ export function Canvas(p: Props) {
     const i = pages.findIndex((x) => x.id === id);
     return i >= 0 ? i : pages.findIndex((x) => x.group?.includes(id));
   };
-  /** H / L で最小化から出したウィンドウを、最小化に戻す(keep は戻さない) */
-  function leavePage(keep?: number) {
-    const back = [...fromMin.current].filter((id) => id !== keep);
-    fromMin.current = new Set(keep !== undefined && fromMin.current.has(keep) ? [keep] : []);
-    if (back.length) setMinimized((s) => new Set([...s, ...back]));
-  }
+  /** ページを出す(最大画面モードへ)。最小化しているページも、最小化を解かずに出す */
   const showPage = (item: Win) => {
     if (item.group) {
-      leavePage();
       setMaximized(null);
       setStage(item.id);
       const first = item.group.find((id) => ws.some((w) => w.id === id));
       if (first !== undefined) p.onFocus(first);
       return;
     }
-    const wasMin = minimized.has(item.id) || fromMin.current.has(item.id);
-    leavePage(item.id);
     setStage(null);
-    if (wasMin) {
-      fromMin.current.add(item.id);
-      setMinimized((s) => {
-        const n = new Set(s);
-        n.delete(item.id);
-        return n;
-      });
-    }
     setMaximized(item.id);
     p.onFocus(item.id);
   };
-  /** 前 / 次のページへ。stop なら端で止まって知らせる(スライドモード)、でなければ回り込む */
-  const turnPage = (dir: 1 | -1, stop = false) => {
+  /** 前 / 次のページへ。端では回り込む。skipMin なら最小化しているページを飛ばす(最大画面モードの h / l) */
+  const turnPage = (dir: 1 | -1, skipMin = false) => {
     if (!pages.length) return p.onMessage(ja.noPages);
     const cur = currentPage();
-    let next = cur < 0 ? (dir > 0 ? 0 : pages.length - 1) : cur + dir;
-    if (next < 0 || next >= pages.length) {
-      if (stop) return p.onMessage(dir > 0 ? ja.lastPage : ja.firstPage);
-      next = (next + pages.length) % pages.length;
+    const n = pages.length;
+    for (let step = 1; step <= n; step++) {
+      const i = cur < 0 ? (dir > 0 ? step - 1 : n - step) : (((cur + dir * step) % n) + n) % n;
+      const page = pages[i]!;
+      if (skipMin && minimized.has(page.id)) continue;
+      if (i === cur) break;
+      return showPage(page);
     }
-    showPage(pages[next]!);
+    p.onMessage(skipMin ? ja.noOtherPage : ja.noPages);
   };
+  /** ページを最小化して、次の最小化していないページへ(なければタイルモードへ) */
+  const minimizePage = (page: Win) => {
+    setMinimized((s) => new Set(s).add(page.id));
+    const i = pages.indexOf(page);
+    for (let step = 1; step < pages.length; step++) {
+      const next = pages[(i + step) % pages.length]!;
+      if (!minimized.has(next.id)) return showPage(next);
+    }
+    setStage(null);
+    setMaximized(null);
+    const ids = new Set(page.group ?? [page.id]);
+    p.onFocus(ws.filter((w) => !minimized.has(w.id) && !ids.has(w.id)).at(-1)?.id ?? null);
+  };
+  /** 番号へ(数字 + G。21.2): 最大画面モードではその番号のページを出し、タイルモードではその番号のウィンドウを選ぶ(最小化していれば戻す) */
+  const jumpTo = (n: number) => {
+    if (fullView) {
+      const page = pages[n - 1];
+      return page ? showPage(page) : p.onMessage(ja.noSuchNumber(n));
+    }
+    const w = ws[n - 1];
+    return w ? focus(w.id) : p.onMessage(ja.noSuchNumber(n));
+  };
+  /** ノーマルモードで打ちかけの番号(数字 + G) */
+  const typedCount = useRef('');
   // ---- スライドモード(21.4) ----
   /** スライドモード中なら、入る前の表示(抜けたときに戻す) */
   const [slide, setSlide] = useState<{ stage: number | null; maximized: number | null; focused: number | null } | null>(null);
@@ -755,7 +826,6 @@ export function Canvas(p: Props) {
   const endSlide = () => {
     if (!slide) return;
     setSlide(null);
-    leavePage();
     setStage(slide.stage);
     setMaximized(slide.maximized);
     if (slide.focused !== null && ws.some((w) => w.id === slide.focused)) p.onFocus(slide.focused);
@@ -838,7 +908,7 @@ export function Canvas(p: Props) {
   /** グループの名前を変えている間の入力 */
   const [groupRename, setGroupRename] = useState<{ id: number; value: string } | null>(null);
   /**
-   * ウィンドウの表示倍率(21.2)。ウィンドウごとの拡大・縮小を使う: 文書は文字の大きさ、PDF は倍率、画像は倍率(= でフィット)。
+   * ウィンドウの表示倍率(21.2)。ウィンドウごとの拡大・縮小を使う: 文書・CSV は文字の大きさ、PDF は倍率、画像は倍率(= でフィット)。
    * dir が 0 なら元に戻す。ほかの種類は拡大・縮小できないと知らせる
    */
   const zoomWindow = (dir: 1 | -1 | 0) => {
@@ -849,8 +919,8 @@ export function Canvas(p: Props) {
       const a = apis.current.get(w.id);
       return dir === 0 ? a?.zoomFit?.() : a?.zoomBy?.(dir > 0 ? 1.25 : 0.8);
     }
-    if (kind !== 'doc' && kind !== 'pdf') return p.onMessage(ja.noZoom);
-    const z = kind === 'doc' ? docZoomStep(w.zoom, dir) : pdfZoomStep(w.zoom, dir);
+    if (kind !== 'doc' && kind !== 'pdf' && kind !== 'csv') return p.onMessage(ja.noZoom);
+    const z = kind === 'pdf' ? pdfZoomStep(w.zoom, dir) : docZoomStep(w.zoom, dir);
     p.onZoom(w.id, z);
     p.onMessage(ja.winZoomed(Math.round(z * 100)));
   };
@@ -900,7 +970,9 @@ export function Canvas(p: Props) {
       case 'focusDir': return runWindow(a);
       case 'operate': return enterOp();
       case 'maximize': return p.focused !== null && toggleMaximize(p.focused);
-      case 'minimize': return p.focused !== null && minimize(p.focused);
+      case 'minimize':
+        if (fullView) return minimizePage(pages[currentPage()]!);
+        return p.focused !== null && minimize(p.focused);
       case 'all': {
         // 1つでも止まっていれば全部再生、全部再生中なら全部止める(比較用)
         const list = [...apis.current.values()].filter((x): x is PlayerApi => x !== null);
@@ -928,6 +1000,8 @@ export function Canvas(p: Props) {
         return (apis.current.get(focusedLive.id) as LiveApi | null | undefined)?.toggleRecord?.();
       case 'live': return targets().forEach((t) => (t as LiveApi).goLive?.());
       case 'compareMode': return focusedApi()?.cycleMode?.(a.dir);
+      // スライダーの表示では境目を動かし、ほかの表示では動画の5秒の移動
+      case 'compareArrow': return targets().forEach((t) => t.nudgeSlider?.(a.dir) || t.seekBy(5 * a.dir));
       case 'escape': return exitOp();
       case 'copyWindow':
         if (p.focused === null) return p.onMessage(ja.snapNoWindow);
@@ -946,7 +1020,7 @@ export function Canvas(p: Props) {
    * (グループを出しているときは、並んでいるグループのウィンドウの間で選べる)
    */
   const coveredByMax = () => {
-    if (stageMembers || maximized === null || !shown.some((w) => w.id === maximized) || shown.length < 2) return false;
+    if (stageMembers || maximized === null || !shown.some((w) => w.id === maximized)) return false;
     p.onMessage(ja.maximizedNoMove);
     return true;
   };
@@ -954,12 +1028,16 @@ export function Canvas(p: Props) {
   const runWindow = (a: WindowAction) => {
     const f = p.focused;
     switch (a.do) {
-      case 'focusN': {
-        const w = ws[a.n - 1];
-        return w && focus(w.id);
-      }
+      case 'focusN': return jumpTo(a.n);
       case 'focusDir': {
-        if (coveredByMax()) return;
+        // 最大画面モード: h / l で前 / 次のページ(最小化しているものは飛ばす)、j / k でグループの中の次 / 前のウィンドウ
+        if (fullView) {
+          if (a.dir === 'h' || a.dir === 'l') return turnPage(a.dir === 'l' ? 1 : -1, true);
+          if (!stageMembers || stageMembers.length < 2) return;
+          const i = stageMembers.findIndex((w) => w.id === f);
+          const d = a.dir === 'j' ? 1 : -1;
+          return p.onFocus(stageMembers[(((i < 0 ? 0 : i + d) % stageMembers.length) + stageMembers.length) % stageMembers.length]!.id);
+        }
         const n = neighbor(shownRects, shownIndex, a.dir);
         return n !== null && p.onFocus(shown[n]!.id);
       }
@@ -990,7 +1068,9 @@ export function Canvas(p: Props) {
         setMinimized(new Set());
         return setMode('tile');
       case 'layout': return toggleLayout();
-      case 'minimize': return f !== null && minimize(f);
+      case 'minimize':
+        if (fullView) return minimizePage(pages[currentPage()]!);
+        return f !== null && minimize(f);
       case 'maximize': return f !== null && toggleMaximize(f);
       case 'only': return closeIds(ws.filter((w) => w.id !== f).map((w) => w.id));
       case 'close': return closeIds(selected.size ? [...selected] : f !== null ? [f] : []);
@@ -1011,7 +1091,6 @@ export function Canvas(p: Props) {
         if (!members.length) return p.onMessage(ja.snapNoWindow);
         const id = p.onGroup(members);
         setSelected(new Set());
-        leavePage();
         setMaximized(null);
         setStage(id);
         const names = members.map((m) => ws.find((w) => w.id === m)).filter((w): w is Win => !!w).map((w) => w.title || defaultName(w));
@@ -1020,7 +1099,6 @@ export function Canvas(p: Props) {
       case 'ungroup':
         if (!stageGroup) return p.onMessage(ja.noGroupShown);
         p.onMessage(ja.groupUnmade(groupName(stageGroup)));
-        leavePage();
         setStage(null);
         return p.onUngroup(stageGroup.id);
       case 'movePage': {
@@ -1035,7 +1113,45 @@ export function Canvas(p: Props) {
       }
       case 'exportSet': return p.onExportSet();
       case 'importSet': return p.onImportSet();
+      case 'exportSlides': return p.onExportSlides();
+      case 'compare': {
+        // Home の比較と同じく、読める画像・動画のファイルのウィンドウだけ(21.9)
+        const picked = ws.filter((w) => selected.has(w.id));
+        const files = picked.filter((w) => !w.live && !w.members && (w.media === 'image' || w.media === 'video')).map((w) => ({ path: w.path, media: w.media }));
+        if (files.length < 2) return p.onMessage(ja.compareNeedTwoWindows);
+        setSelected(new Set());
+        setWindowMode(false);
+        p.onCompare(files);
+        if (picked.length > files.length) p.onMessage(ja.compareSkipped(picked.length - files.length));
+        return;
+      }
+      case 'grid': {
+        const g = stageGroup ? stageGroup.grid : grid;
+        return setGridEdit({ group: stageGroup?.id ?? null, cols: g?.cols ? String(g.cols) : '', rows: g?.rows ? String(g.rows) : '' });
+      }
     }
+  };
+  /** 列と行の数を決める画面(21.8)。group はグループを出しているときのそのグループ(なければキャンバス全体) */
+  const [gridEdit, setGridEdit] = useState<{ group: number | null; cols: string; rows: string } | null>(null);
+  const applyGrid = () => {
+    if (!gridEdit) return;
+    const read = (v: string) => {
+      const t = v.trim();
+      if (t === '') return undefined;
+      const n = Number(t.replace(/[０-９]/g, (c) => String(c.charCodeAt(0) - 0xff10)));
+      return Number.isInteger(n) && n >= 1 && n <= GRID_MAX ? n : null;
+    };
+    const cols = read(gridEdit.cols);
+    const rows = read(gridEdit.rows);
+    if (cols === null || rows === null) return p.onMessage(ja.gridInvalid(GRID_MAX));
+    const g: Grid | undefined = cols || rows ? { ...(cols && { cols }), ...(rows && { rows }) } : undefined;
+    if (gridEdit.group !== null) p.onGroupGrid(gridEdit.group, g);
+    else {
+      setGrid(g);
+      if (g) setMode('tile');
+    }
+    setGridEdit(null);
+    p.onMessage(g ? ja.gridSet(g.cols, g.rows) : ja.gridAuto);
   };
 
   // ---- 名前を変える(20.1): タイトルバーの名前の所が入力欄になる ----
@@ -1354,18 +1470,23 @@ export function Canvas(p: Props) {
     ),
     minimized: new Set(minimized),
     maximized,
+    stage,
+    ...(grid && { grid }),
   });
   const setLayout = (l: CanvasLayout) => {
     setMode(l.mode);
     setMinimized(new Set(l.minimized));
-    setMaximized(l.maximized);
+    setMaximized(l.stage !== null ? null : l.maximized);
+    setStage(l.stage);
+    setKeepStage(l.stage !== null);
+    setGrid(l.grid);
     // 隠れている間(Home にいるとき)は大きさが分からないので、出たときに位置を戻す
     pendingRects.current = l.rects;
     if (area.current?.clientWidth) setLayoutTick((t) => t + 1);
   };
   // 配置が変わったら知らせる(自動の復元のために覚え直してもらう)
   const { onLayoutChange, onView } = p;
-  useEffect(() => onLayoutChange(), [mode, free, minimized, maximized, onLayoutChange]);
+  useEffect(() => onLayoutChange(), [mode, free, minimized, maximized, stage, grid, onLayoutChange]);
   useEffect(() => onView({ synced, free: mode === 'free' }), [synced, mode, onView]);
 
   /** 並び順で `a` と `b` を入れ替える(番号も変わる) */
@@ -1505,11 +1626,24 @@ export function Canvas(p: Props) {
       }
       return;
     }
+    // 数字 + G で番号のページ・ウィンドウへ(21.2)
+    if (/^[0-9]$/.test(k.key) && (typedCount.current !== '' || k.key !== '0')) {
+      e.preventDefault();
+      normalMap.reset();
+      typedCount.current += k.key;
+      return;
+    }
+    const count = typedCount.current;
+    typedCount.current = '';
+    if (count && k.key === 'G') {
+      e.preventDefault();
+      return jumpTo(Number(count));
+    }
     const a = normalMap.push(k.key);
     if (a === null) return;
     e.preventDefault();
     if (a !== 'pending') runNormal(a);
-  }, p.active && !liveInput && textBox === null && renaming === null && groupRename === null);
+  }, p.active && !liveInput && textBox === null && renaming === null && groupRename === null && gridEdit === null);
   // 画面を離れたら(Home へ移ったときなど)、スクリーンショットモードを抜ける
   if (shot && !p.visible) {
     setShot(null);
@@ -1570,65 +1704,53 @@ export function Canvas(p: Props) {
     for (const id of apis.current.keys()) if (!ws.some((w) => w.id === id)) apis.current.delete(id);
   }, [ws]);
 
-  // タブバー(4.2)。上部に横並び、または左端に縦並びで普段は隠す
+  // タブバー(4.2)。上部に横並び、または左端に縦並びで普段は隠す。
+  // タイルモードはウィンドウを並べ(グループに入っているものには印)、最大画面モードはページ(グループと、グループに入っていない
+  // ウィンドウ)を並べる。番号はそれぞれの並びで振る(21.2)。幅の狭い画面はウィンドウを並べ、タブで切り替える(18.2)
+  const curPage = fullView ? pages[currentPage()] : undefined;
+  const tabs = fullView ? pages : ws;
   const taskbar = (
         <div className={`chips ${tabbar}`} role="tablist" aria-label={ja.taskbar} data-testid="taskbar">
-          {/* グループに入れたウィンドウのタブは出さず、グループのタブにまとめる(タイルには出す)。最小化したものは戻せるよう出す。
-              幅の狭い画面ではタブでしか切り替えられないので出す */}
-          {items.filter((w) => w.group || !grouped.has(w.id) || minimized.has(w.id) || compact).map((w) =>
-            w.group ? (
+          {tabs.map((w, i) => {
+            const now = fullView ? w === curPage : w.id === p.focused;
+            const onClick = () => {
+              exitOp();
+              if (tabDragged.current) return;
+              if (compact) return focus(w.id);
+              if (fullView) {
+                // ページのタブ: 出しているページなら最小化して次へ、ほかはそのページを出す(最小化していれば戻す)
+                if (now) return minimizePage(w);
+                unminimize(w.id);
+                return showPage(w);
+              }
+              // Windows のタスクバーと同じ: 最小化中なら戻し、フォーカス中なら最小化する。操作モードには入らない
+              if (minimized.has(w.id)) focus(w.id);
+              else if (now) minimize(w.id);
+              else focus(w.id);
+            };
+            return (
               <button
                 key={w.id}
                 type="button"
                 role="tab"
-                aria-selected={w.id === stage}
-                aria-label={ja.groupTab(groupName(w))}
+                aria-selected={now}
+                aria-label={w.group ? ja.groupTab(groupName(w)) : undefined}
                 data-item={w.id}
-                className={`chip assist group-chip${w.id === stage ? ' selected' : ''}${dragTab?.target === w.id ? ' drop-target' : ''}`}
+                className={`chip assist${w.group ? ' group-chip' : ''}${now ? ' selected' : ''}${minimized.has(w.id) ? ' minimized' : ''}${!fullView && grouped.has(w.id) ? ' grouped' : ''}${dragTab?.target === w.id ? ' drop-target' : ''}`}
                 onPointerDown={(e) => startTabDrag(w.id, e)}
-                onClick={() => {
-                  // グループのタブ: 出す / 元の表示に戻す
-                  exitOp();
-                  if (tabDragged.current) return;
-                  if (w.id === stage) {
-                    leavePage();
-                    return setStage(null);
-                  }
-                  showPage(w);
-                }}
+                onClick={onClick}
               >
-                <Icon name="group" size={16} />
-                {groupName(w)}
+                <span className="chip-number">{i + 1}</span>
+                {w.group && <Icon name="group" size={16} />}
+                {w.group ? groupName(w) : w.title || defaultName(w)}
+                {!fullView && grouped.has(w.id) && (
+                  <span className="chip-group-mark" title={ja.inGroup} aria-label={ja.inGroup}>
+                    <Icon name="group" size={14} />
+                  </span>
+                )}
               </button>
-            ) : (
-              <button
-                key={w.id}
-                type="button"
-                role="tab"
-                aria-selected={w.id === p.focused}
-                data-item={w.id}
-                className={`chip assist${w.id === p.focused ? ' selected' : ''}${minimized.has(w.id) ? ' minimized' : ''}${grouped.has(w.id) ? ' grouped' : ''}${dragTab?.target === w.id ? ' drop-target' : ''}`}
-                onPointerDown={(e) => startTabDrag(w.id, e)}
-                onClick={() => {
-                  // Windows のタスクバーと同じ: 最小化中なら戻し、フォーカス中なら最小化する。操作モードには入らない
-                  exitOp();
-                  if (tabDragged.current) return;
-                  // グループを出していれば、元の表示に戻してから
-                  if (stageGroup) {
-                    leavePage();
-                    setStage(null);
-                  }
-                  if (compact) focus(w.id);
-                  else if (minimized.has(w.id)) focus(w.id);
-                  else if (w.id === p.focused && !stageGroup) minimize(w.id);
-                  else focus(w.id);
-                }}
-              >
-                <span className="chip-number">{ws.indexOf(w) + 1}</span>
-                {w.title || defaultName(w)}
-              </button>
-            ),
-          )}
+            );
+          })}
         </div>
   );
 
@@ -1708,7 +1830,7 @@ export function Canvas(p: Props) {
             opMode: opIds.includes(w.id) && p.active,
             selected: selected.has(w.id),
             maximized: compact ? w.id === p.focused : !stageMembers && maximized === w.id,
-            minimized: compact ? w.id !== p.focused : stageMembers ? !stageMembers.includes(w) : minimized.has(w.id),
+            minimized: compact ? w.id !== p.focused : stageMembers ? !stageMembers.includes(w) : minimized.has(w.id) && w.id !== maximized,
             free: !compact && !stageMembers && mode === 'free' && shown.length > 1 && maximized !== w.id,
             dropTarget: reorder?.target === w.id,
             onFocus: () => focusOnly(w.id),
@@ -1764,6 +1886,7 @@ export function Canvas(p: Props) {
                 onOp={registerOp}
                 onShare={(m) => share(w.id, m)}
                 onShot={(x) => (x ? csvShots.current.set(w.id, x) : csvShots.current.delete(w.id))}
+                zoom={w.zoom}
               />
             );
           if (kindOf(w) === 'pdf')
@@ -1803,6 +1926,10 @@ export function Canvas(p: Props) {
                 onPager={(x) => onPager(w.id, x)}
                 zoom={w.zoom}
                 onZoom={(z) => p.onZoom(w.id, z)}
+                section={w.slide}
+                deck={w.deck ?? false}
+                onDeck={(on) => p.onDeck(w.id, on)}
+                onExpand={p.onExpandSlides}
               />
             );
           return w.members ? (
@@ -1873,6 +2000,22 @@ export function Canvas(p: Props) {
               setGroupRename(null);
             }}
           />
+        </Dialog>
+      )}
+      {gridEdit && (
+        <Dialog
+          title={gridEdit.group !== null ? ja.gridTitleGroup : ja.gridTitle}
+          nav
+          onClose={() => setGridEdit(null)}
+          actions={
+            <button type="button" className="filled-button primary" data-nav="" onClick={applyGrid}>
+              {ja.csv.apply}
+            </button>
+          }
+        >
+          <p className="save-note">{ja.gridNote}</p>
+          <TextField label={ja.gridCols} value={gridEdit.cols} onChange={(cols) => setGridEdit({ ...gridEdit, cols })} onEnter={applyGrid} />
+          <TextField label={ja.gridRows} value={gridEdit.rows} onChange={(rows) => setGridEdit({ ...gridEdit, rows })} onEnter={applyGrid} />
         </Dialog>
       )}
       {textBox !== null && (

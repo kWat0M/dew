@@ -24,7 +24,7 @@ import './Home.css';
 
 export type HomeAction =
   | 'down' | 'up' | 'parent' | 'enter' | 'open' | 'mark' | 'top' | 'bottom'
-  | 'filter' | 'follow' | 'view' | 'hidden' | 'canvas' | 'initial' | 'history' | 'help' | 'compare' | 'download' | 'upload' | 'selection' | 'escape';
+  | 'filter' | 'follow' | 'view' | 'hidden' | 'canvas' | 'initial' | 'history' | 'help' | 'compare' | 'download' | 'upload' | 'selection' | 'slides' | 'escape';
 
 type Action = HomeAction;
 
@@ -39,6 +39,7 @@ export const homeCommands: CommandDef<HomeAction>[] = [
   { id: 'initial', key: 'H', label: '初期位置へ' }, { id: 'canvas', key: 'Tab', label: 'キャンバスへ' },
   { id: 'selection', key: 'm', label: '選択中の一覧' }, { id: 'compare', key: 'c', label: '選択を比較' },
   { id: 'download', key: 'D', label: '保存' }, { id: 'upload', key: 'U', label: 'アップロード' },
+  { id: 'slides', key: 'S', label: 'スライドをキャンバスに広げる' },
 ];
 
 /** 操作パネルの上に出す、画面にボタンがない操作 */
@@ -49,7 +50,7 @@ export const homeBindings: Record<string, HomeAction> = {
   j: 'down', ArrowDown: 'down', k: 'up', ArrowUp: 'up',
   h: 'parent', ArrowLeft: 'parent', l: 'enter', ArrowRight: 'enter',
   Enter: 'open', ' ': 'mark', 'g g': 'top', G: 'bottom',
-  '/': 'filter', n: 'follow', v: 'view', '.': 'hidden', Tab: 'canvas', H: 'initial', r: 'history', '?': 'help', m: 'selection', c: 'compare', D: 'download', U: 'upload', Escape: 'escape', 'C-[': 'escape',
+  '/': 'filter', n: 'follow', v: 'view', '.': 'hidden', Tab: 'canvas', H: 'initial', r: 'history', '?': 'help', m: 'selection', c: 'compare', D: 'download', U: 'upload', S: 'slides', Escape: 'escape', 'C-[': 'escape',
 };
 const keymap = new KeySequence<Action>(homeBindings);
 
@@ -66,6 +67,8 @@ type Props = {
   onOpen: (files: { path: string; media: MediaKind }[]) => void;
   /** 選んだファイルを比較ウィンドウで開く(F7) */
   onCompare: (files: { path: string; media: MediaKind }[]) => void;
+  /** スライド用 Markdown をキャンバスに広げる(21.7) */
+  onExpandSlides: (path: string) => void;
   /** 保存する(18.3) */
   onDownload: (items: DownloadItem[]) => void;
   onCanvas: () => void;
@@ -349,6 +352,10 @@ export function Home(p: Props) {
         setMarked(new Map());
         return p.onCompare(comparable.map(([path, e]) => ({ path, media: e.media })));
       }
+      case 'slides':
+        // カーソルのファイル(スライド用 Markdown か は読んでから確かめる)
+        if (!current || current.kind !== 'file' || current.media !== 'markdown') return onError(ja.slidesNeedMarkdown);
+        return p.onExpandSlides(pathOf(current));
       case 'selection':
         if (marked.size === 0) return onError(ja.selectedNone);
         return setListOpen(true);

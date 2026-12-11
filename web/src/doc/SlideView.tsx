@@ -20,9 +20,11 @@ type Props = {
   externalImages: boolean;
   zoom: number;
   onLink?: (link: Link, newWindow: boolean) => void;
+  /** 右下に出すページ番号(なければ page + 1。キャンバスに広げたスライドのウィンドウは、ファイルの中のページ番号) */
+  number?: number;
 };
 
-export default function SlideView({ deck, page, path, root, externalImages, zoom, onLink }: Props) {
+export default function SlideView({ deck, page, path, root, externalImages, zoom, onLink, number }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const [fit, setFit] = useState(1);
   useLayoutEffect(() => {
@@ -45,7 +47,7 @@ export default function SlideView({ deck, page, path, root, externalImages, zoom
       <div
         className={`slide-frame${side ? ` split-${side}` : ''}`}
         data-testid="slide-frame"
-        data-page={page + 1}
+        data-page={number ?? page + 1}
         style={{ width: SLIDE_W, height: SLIDE_H, transform: `translate(-50%, -50%) scale(${fit})`, ['--doc-scale' as string]: TEXT_SCALE * zoom }}
       >
         {p.bgs.map((b, i) => {
@@ -57,7 +59,7 @@ export default function SlideView({ deck, page, path, root, externalImages, zoom
         </div>
         {deck.paginate && (
           <span className="slide-number" data-testid="slide-number">
-            {page + 1}
+            {number ?? page + 1}
           </span>
         )}
       </div>

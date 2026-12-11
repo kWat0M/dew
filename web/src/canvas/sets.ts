@@ -6,7 +6,7 @@ import { basename, dirname, join } from '../format';
 import type { MediaKind } from '../protocol/MediaKind';
 import type { Win } from './Canvas';
 import type { CompareMode, Member } from './CompareWindow';
-import type { Rect } from './layout';
+import { GRID_MAX, type Grid, type Rect } from './layout';
 
 export const SET_FORMAT = 'dew-canvas';
 export const SET_VERSION = 1;
@@ -24,12 +24,16 @@ export type SetWindow = {
   /** 自由配置の位置と大きさ(キャンバスの幅・高さに対する割合) */
   rect?: Rect;
   minimized?: boolean;
-  /** 表示倍率(21.2。文書は文字の大きさ、PDF は幅に合わせた大きさ、画像はフィットに対する倍率)。1 なら入れない */
+  /** 表示倍率(21.2。文書・CSV は文字の大きさ、PDF は幅に合わせた大きさ、画像はフィットに対する倍率)。1 なら入れない */
   zoom?: number;
+  /** スライド用 Markdown の1ページだけを出すウィンドウ(キャンバスに広げたもの。21.7)。ページの番号(0 始まり) */
+  slide?: number;
+  /** スライド用 Markdown をスライドとして出す(21.5) */
+  deck?: boolean;
 };
 
-/** グループ(21.3)。at はグループのタブの前にあるウィンドウの数、members は windows の番号 */
-export type SetGroup = { at: number; members: number[]; title?: string };
+/** グループ(21.3)。at はグループのタブの前にあるウィンドウの数、members は windows の番号。grid は列と行の数(21.8) */
+export type SetGroup = { at: number; members: number[]; title?: string; minimized?: boolean; grid?: Grid };
 
 /** 表示倍率として読む範囲(21.2。細かい範囲はウィンドウの種類ごとに、ウィンドウが決める) */
 export const ZOOM_MIN = 1 / 32;
@@ -46,6 +50,10 @@ export type WindowSet = {
   windows: SetWindow[];
   /** グループ(21.3)。グループを知らない版の dew では無視される */
   groups?: SetGroup[];
+  /** 出しているグループ(groups の番号) */
+  stage?: number;
+  /** タイルの列と行の数(21.8)。なければ自動 */
+  grid?: Grid;
 };
 
 const MEDIA: MediaKind[] = ['image', 'video', 'audio', 'markdown', 'csv', 'text', 'pdf', 'other'];
@@ -58,6 +66,14 @@ function readRect(v: unknown): Rect | undefined {
   if (!isObj(v) || ![v.x, v.y, v.w, v.h].every(num)) return undefined;
   const r = v as Rect;
   return r.w > 0 && r.h > 0 ? { x: r.x, y: r.y, w: r.w, h: r.h } : undefined;
+}
+
+/** 列と行の数。読めない数は自動にする */
+export function readGrid(v: unknown): Grid | undefined {
+  if (!isObj(v)) return undefined;
+  const ok = (x: unknown) => num(x) && Number.isInteger(x) && (x as number) >= 1 && (x as number) <= GRID_MAX;
+  const g: Grid = { ...(ok(v.cols) && { cols: v.cols as number }), ...(ok(v.rows) && { rows: v.rows as number }) };
+  return g.cols || g.rows ? g : undefined;
 }
 
 function readMember(v: unknown): Member | null {
@@ -80,6 +96,8 @@ function readWindow(v: unknown): SetWindow | null {
   if (rect) w.rect = rect;
   if (v.minimized === true) w.minimized = true;
   if (num(v.zoom) && (v.zoom as number) !== 1) w.zoom = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, v.zoom as number));
+  if (!w.members && num(v.slide) && Number.isInteger(v.slide) && (v.slide as number) >= 0) w.slide = v.slide as number;
+  if (!w.members && v.deck === true) w.deck = true;
   return w;
 }
 
@@ -88,7 +106,14 @@ function readGroup(v: unknown, count: number): SetGroup | null {
   const members = [...new Set(v.members.filter((x): x is number => num(x) && Number.isInteger(x) && (x as number) >= 0 && (x as number) < count))];
   if (!members.length) return null;
   const at = num(v.at) ? Math.max(0, Math.min(count, Math.round(v.at as number))) : count;
-  return { at, members, ...(typeof v.title === 'string' && v.title.trim() && { title: v.title.trim() }) };
+  const grid = readGrid(v.grid);
+  return {
+    at,
+    members,
+    ...(typeof v.title === 'string' && v.title.trim() && { title: v.title.trim() }),
+    ...(v.minimized === true && { minimized: true }),
+    ...(grid && { grid }),
+  };
 }
 
 /** 読み込んだ JSON を確かめてセットにする。形が違えば Error(文言は画面に出す) */
@@ -103,7 +128,10 @@ export function parseSet(text: string): WindowSet {
   if (!num(v.version) || (v.version as number) > SET_VERSION) throw new Error('新しい版の dew で書き出したセットです。dew を更新してください');
   if (!Array.isArray(v.windows)) throw new Error('ウィンドウの一覧がありません');
   const windows = v.windows.map(readWindow).filter((w): w is SetWindow => w !== null);
-  const index = (x: unknown) => (num(x) && Number.isInteger(x) && (x as number) >= 0 && (x as number) < windows.length ? (x as number) : null);
+  const index = (x: unknown, n = windows.length) => (num(x) && Number.isInteger(x) && (x as number) >= 0 && (x as number) < n ? (x as number) : null);
+  const groups = Array.isArray(v.groups) ? v.groups.map((g) => readGroup(g, windows.length)).filter((g): g is SetGroup => g !== null) : undefined;
+  const stage = groups ? index(v.stage, groups.length) : null;
+  const grid = readGrid(v.grid);
   return {
     format: SET_FORMAT,
     version: SET_VERSION,
@@ -112,7 +140,9 @@ export function parseSet(text: string): WindowSet {
     maximized: index(v.maximized),
     focused: index(v.focused),
     windows,
-    ...(Array.isArray(v.groups) && { groups: v.groups.map((g) => readGroup(g, windows.length)).filter((g): g is SetGroup => g !== null) }),
+    ...(groups && { groups }),
+    ...(stage !== null && { stage }),
+    ...(grid && { grid }),
   };
 }
 
@@ -127,11 +157,28 @@ export type CanvasLayout = {
   mode: 'tile' | 'free';
   /** 自由配置の位置と大きさ(ウィンドウの ID ごと。キャンバスの大きさに対する割合) */
   rects: Map<number, Rect>;
+  /** 最小化しているウィンドウとグループ(21.2) */
   minimized: Set<number>;
   maximized: number | null;
+  /** 出しているグループの ID */
+  stage: number | null;
+  /** タイルの列と行の数(21.8) */
+  grid?: Grid;
 };
 
-export type SetSource = { id: number; path: string; media: MediaKind; members?: Member[]; title?: string; compareMode?: CompareMode; group?: number[]; zoom?: number };
+export type SetSource = {
+  id: number;
+  path: string;
+  media: MediaKind;
+  members?: Member[];
+  title?: string;
+  compareMode?: CompareMode;
+  group?: number[];
+  zoom?: number;
+  slide?: number;
+  deck?: boolean;
+  grid?: Grid;
+};
 
 /** items はタスクバーの並び(ウィンドウとグループ。ライブは除いて渡す) */
 export function buildSet(items: SetSource[], layout: CanvasLayout, focused: number | null, now = new Date()): WindowSet {
@@ -141,6 +188,7 @@ export function buildSet(items: SetSource[], layout: CanvasLayout, focused: numb
     return i < 0 ? null : i;
   };
   const groups: SetGroup[] = [];
+  let stage: number | null = null;
   let before = 0;
   for (const x of items) {
     if (!x.group) {
@@ -148,7 +196,15 @@ export function buildSet(items: SetSource[], layout: CanvasLayout, focused: numb
       continue;
     }
     const members = x.group.map((id) => at(id)).filter((i): i is number => i !== null);
-    if (members.length) groups.push({ at: before, members, ...(x.title && { title: x.title }) });
+    if (!members.length) continue;
+    if (x.id === layout.stage) stage = groups.length;
+    groups.push({
+      at: before,
+      members,
+      ...(x.title && { title: x.title }),
+      ...(layout.minimized.has(x.id) && { minimized: true }),
+      ...(x.grid && (x.grid.cols || x.grid.rows) && { grid: x.grid }),
+    });
   }
   return {
     format: SET_FORMAT,
@@ -166,28 +222,44 @@ export function buildSet(items: SetSource[], layout: CanvasLayout, focused: numb
       ...(layout.rects.has(w.id) && { rect: layout.rects.get(w.id) }),
       ...(layout.minimized.has(w.id) && { minimized: true }),
       ...(w.zoom !== undefined && w.zoom !== 1 && { zoom: w.zoom }),
+      ...(w.slide !== undefined && { slide: w.slide }),
+      ...(w.deck && { deck: true }),
     })),
     ...(groups.length && { groups }),
+    ...(stage !== null && { stage }),
+    ...(layout.grid && (layout.grid.cols || layout.grid.rows) && { grid: layout.grid }),
   };
 }
 
+type GroupItem = { id: number; path: string; media: MediaKind; group: number[]; title?: string; grid?: Grid };
+
 /**
  * セットのウィンドウ(ID を振ったもの。セットの番号 index 付き)とグループを、タスクバーの並びにする。
- * グループは、セットでその前にあったウィンドウのうち、開けた最後のものの次に置く。開けなかったウィンドウはグループから外す
+ * グループは、セットでその前にあったウィンドウのうち、開けた最後のものの次に置く。開けなかったウィンドウはグループから外す。
+ * groupIds には、セットのグループの番号ごとに振った ID を入れる(開けるウィンドウがなく消したグループは undefined)
  */
-export function withGroups<T extends { id: number }>(wins: { index: number; win: T }[], groups: SetGroup[] | undefined, ids: (number | undefined)[], newId: () => number): (T | { id: number; path: string; media: MediaKind; group: number[]; title?: string })[] {
-  const out: { key: number; item: T | { id: number; path: string; media: MediaKind; group: number[]; title?: string } }[] = wins.map(({ index, win }) => ({ key: index, item: win }));
-  for (const g of groups ?? []) {
+export function withGroups<T extends { id: number }>(
+  wins: { index: number; win: T }[],
+  groups: SetGroup[] | undefined,
+  ids: (number | undefined)[],
+  newId: () => number,
+  groupIds: (number | undefined)[] = [],
+): (T | GroupItem)[] {
+  const out: { key: number; item: T | GroupItem }[] = wins.map(({ index, win }) => ({ key: index, item: win }));
+  for (const [gi, g] of (groups ?? []).entries()) {
     const members = g.members.map((i) => ids[i]).filter((id): id is number => id !== undefined);
+    groupIds[gi] = undefined;
     if (!members.length) continue;
-    out.push({ key: g.at - 0.5, item: { id: newId(), path: '', media: 'other', group: members, ...(g.title && { title: g.title }) } });
+    const id = newId();
+    groupIds[gi] = id;
+    out.push({ key: g.at - 0.5, item: { id, path: '', media: 'other', group: members, ...(g.title && { title: g.title }), ...(g.grid && { grid: g.grid }) } });
   }
   // 同じ位置のグループは、セットの順のまま(sort は安定)
   return out.sort((a, b) => a.key - b.key).map((x) => x.item);
 }
 
-/** セットのウィンドウに ID を振ったときの、キャンバスの配置 */
-export function layoutOf(set: WindowSet, ids: number[]): CanvasLayout {
+/** セットのウィンドウとグループに ID を振ったときの、キャンバスの配置 */
+export function layoutOf(set: WindowSet, ids: number[], groupIds: (number | undefined)[] = []): CanvasLayout {
   const rects = new Map<number, Rect>();
   const minimized = new Set<number>();
   set.windows.forEach((w, i) => {
@@ -195,7 +267,18 @@ export function layoutOf(set: WindowSet, ids: number[]): CanvasLayout {
     if (w.rect) rects.set(ids[i], w.rect);
     if (w.minimized) minimized.add(ids[i]);
   });
-  return { mode: set.layout, rects, minimized, maximized: set.maximized === null ? null : (ids[set.maximized] ?? null) };
+  set.groups?.forEach((g, i) => {
+    const id = groupIds[i];
+    if (id !== undefined && g.minimized) minimized.add(id);
+  });
+  return {
+    mode: set.layout,
+    rects,
+    minimized,
+    maximized: set.maximized === null ? null : (ids[set.maximized] ?? null),
+    stage: set.stage === undefined ? null : (groupIds[set.stage] ?? null),
+    ...(set.grid && { grid: set.grid }),
+  };
 }
 
 /** 書き出したセットのファイルか(キャンバスに落としたときに読み込むかを決める) */
@@ -238,7 +321,7 @@ export async function resolveSet(set: WindowSet): Promise<Resolved> {
       return;
     }
     const k = media(w.path);
-    if (k !== undefined) wins.push({ index, win: { path: w.path, media: k, title: w.title, zoom: w.zoom } });
+    if (k !== undefined) wins.push({ index, win: { path: w.path, media: k, title: w.title, zoom: w.zoom, slide: w.slide, deck: w.deck } });
   });
   return { wins, missing: [...missing] };
 }

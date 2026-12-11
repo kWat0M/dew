@@ -33,9 +33,10 @@
 }
 
 /* 下部のバー: 左に状態、中央に戻る・進む、右に検索・目次・文字の大きさ・文字コード */
+/* 下部のバー: 左に戻る・進む、続けて知らせ、右にボタン。収まらなければ折り返す(重ならないように) */
 .doc-status {
-  display: grid;
-  grid-template-columns: 1fr auto 1fr;
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 4px;
   min-height: 32px;
@@ -47,6 +48,7 @@
 
 .doc-status-side {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 4px;
   min-width: 0;
@@ -54,6 +56,12 @@
 
 .doc-status-side.end {
   justify-content: flex-end;
+  margin-left: auto;
+}
+
+/* スライドのページ送りのバーは中央に */
+.doc-status.deck {
+  justify-content: center;
 }
 
 .doc-nav {
@@ -244,10 +252,8 @@
     display: none;
   }
 
-  /* 1行に収まらないので、戻る・進むの段と、ほかのボタンの段に分けて折り返す。ボタンは縮めない */
+  /* 1行に収まらないので折り返す。ボタンは縮めない */
   .doc-status {
-    display: flex;
-    flex-wrap: wrap;
     justify-content: center;
     padding: 0 4px;
   }
@@ -257,8 +263,8 @@
   }
 
   .doc-status-side.end {
-    flex-wrap: wrap;
     justify-content: center;
+    margin-left: 0;
   }
 
   .doc-status button,
@@ -270,21 +276,12 @@
 /* タイル表示などでウィンドウが狭いとき: 下部のバーを折り返し、ボタンがはみ出したり重なったりしないようにする */
 @container window (max-width: 459.98px) {
   .doc-status {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: center;
     row-gap: 0;
     padding: 0 4px;
   }
 
   .doc-status-side:empty {
     display: none;
-  }
-
-  .doc-status-side,
-  .doc-status-side.end {
-    flex-wrap: wrap;
-    justify-content: center;
   }
 
   .doc-status button,

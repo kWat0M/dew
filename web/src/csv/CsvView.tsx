@@ -40,9 +40,10 @@ import { drawTable, SHOT_MAX_ROWS, type CsvShot, type ShotColumn, type ShotRange
 import './Csv.css';
 
 /** 1行の高さと、ヘッダー・行番号の列の大きさ(px) */
-const ROW = 28;
-const HEAD = 32;
-const ROWNUM = 64;
+/** 行・見出しの行・行番号の列の大きさ(文字の大きさが 100% のとき) */
+const ROW0 = 28;
+const HEAD0 = 32;
+const ROWNUM0 = 64;
 /** これより列が多いときだけ、列も仮想化する(16.3) */
 const VIRTUAL_COLS = 50;
 /** 検索で一致を数える上限(これより多ければ「+」を付ける) */
@@ -98,12 +99,17 @@ type Props = {
   onShare: (m: Shared) => void;
   /** 表全体・範囲を画像にする入口を渡す(閉じるときは null。20.3) */
   onShot: (s: CsvShot | null) => void;
+  /** 文字の大きさ(ウィンドウの表示倍率。21.2)。行の高さと列の幅も合わせて変える */
+  scale?: number;
 };
 
 /** 読み込んだもの。小規模モードなら全セル(列ごと) */
 type Loaded = { schema: CsvSchema; cols: (string | null)[][] | null };
 
-export default function CsvView({ id, path, events, opMode, onMessage, onRegister, onOp, onShare, onShot }: Props) {
+export default function CsvView({ id, path, events, opMode, onMessage, onRegister, onOp, onShare, onShot, scale = 1 }: Props) {
+  const ROW = Math.round(ROW0 * scale);
+  const HEAD = Math.round(HEAD0 * scale);
+  const ROWNUM = Math.round(ROWNUM0 * scale);
   // 押しかけのキー(gg の1つ目の g など)はウィンドウごとに持つ。複数のウィンドウで操作モードのとき、同じキーが全部に届くため
   const [keymap] = useState(() => new KeySequence(csvKeys));
   const scroller = useRef<HTMLDivElement>(null);
@@ -250,7 +256,9 @@ export default function CsvView({ id, path, events, opMode, onMessage, onRegiste
     const pinned = ids.filter((c) => v.columns.some((x) => x.col === c && x.pinned));
     return { pinned, rest: ids.filter((c) => !pinned.includes(c)), all: [...pinned, ...ids.filter((c) => !pinned.includes(c))] };
   }, [visible, v.columns]);
-  const width = (c: number) => table.getColumn(String(c))?.getSize() ?? 120;
+  /** 列幅: 覚えておく幅は文字の大きさが 100% のときのもの。描くときは文字の大きさに合わせる */
+  const baseWidth = (c: number) => table.getColumn(String(c))?.getSize() ?? 120;
+  const width = (c: number) => Math.round(baseWidth(c) * scale);
   const pinnedWidth = order.pinned.reduce((s, c) => s + width(c), 0);
 
   // ---- 行: 小規模はブラウザの並べ替え・絞り込みの結果、大規模はサーバのページ ----
@@ -289,6 +297,8 @@ export default function CsvView({ id, path, events, opMode, onMessage, onRegiste
   // 列幅が変わったら測り直す
   const widthsKey = order.all.map(width).join(',');
   useLayoutEffect(() => colV.measure(), [colV, widthsKey]);
+  // 文字の大きさが変わったら、行の高さを測り直す
+  useLayoutEffect(() => rowV.measure(), [rowV, ROW]);
   const vrows = rowV.getVirtualItems();
   const shownCols = virtualCols ? colV.getVirtualItems().map((x) => ({ col: order.rest[x.index]!, start: x.start })) : null;
   const firstRow = vrows[0]?.index ?? 0;
@@ -460,7 +470,7 @@ export default function CsvView({ id, path, events, opMode, onMessage, onRegiste
       case 'pin':
         return updateCol(col, (x) => ({ ...x, pinned: !x.pinned }));
       case 'width':
-        return updateCol(col, (x) => ({ ...x, width: Math.round(Math.max(40, Math.min(2000, width(col) * a.f))) }));
+        return updateCol(col, (x) => ({ ...x, width: Math.round(Math.max(40, Math.min(2000, baseWidth(col) * a.f))) }));
       case 'fit':
         return updateCol(col, (x) => ({ ...x, width: fitWidth(col) }));
       case 'copy': {
@@ -584,7 +594,7 @@ export default function CsvView({ id, path, events, opMode, onMessage, onRegiste
   /** 見えている行の値に合わせた列幅(=) */
   const fitWidth = (c: number) => {
     const ctx = document.createElement('canvas').getContext('2d');
-    if (!ctx) return width(c);
+    if (!ctx) return baseWidth(c);
     ctx.font = '14px sans-serif';
     let w = ctx.measureText(colView(c)?.label ?? columns[c]?.name ?? '').width + 40;
     for (let p = firstRow; p <= lastRow; p++) {
@@ -630,7 +640,7 @@ export default function CsvView({ id, path, events, opMode, onMessage, onRegiste
       return {
         col: c,
         label: colView(c)?.label ?? columns[c]!.name,
-        width: width(c),
+        width: baseWidth(c),
         numeric: isNumeric(columns[c]!),
         pinned: !!colView(c)?.pinned,
         sort: s ? `${s.desc ? '↓' : '↑'}${v.sort.length > 1 ? si + 1 : ''}` : undefined,
@@ -642,7 +652,7 @@ export default function CsvView({ id, path, events, opMode, onMessage, onRegiste
       marked: v.marks.includes(r.row),
       rule: ruleColor(r.cells),
     }));
-    const { canvas, cut } = drawTable(host, shotCols, rows, { row: ROW, head: HEAD, rownum: ROWNUM });
+    const { canvas, cut } = drawTable(host, shotCols, rows, { row: ROW0, head: HEAD0, rownum: ROWNUM0 });
     const note = p1 < want ? ja.snapRowsCut(p1 - p0 + 1) : cut ? ja.snapCut : undefined;
     return { canvas, note };
   });
@@ -766,6 +776,7 @@ export default function CsvView({ id, path, events, opMode, onMessage, onRegiste
       <div
         ref={scroller}
         className="csv-scroll"
+        style={{ ['--csv-scale' as string]: scale, ['--csv-row' as string]: `${ROW}px`, ['--csv-head' as string]: `${HEAD}px` }}
         data-capture="boxes"
         role="grid"
         aria-rowcount={total + 1}

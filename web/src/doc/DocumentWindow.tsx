@@ -17,7 +17,7 @@ import type { TextDoc } from '../protocol/TextDoc';
 import type { TextEncoding } from '../protocol/TextEncoding';
 import { useStable } from '../useStable';
 import type { HintMode, OpContext, OpWindow, Pager } from '../canvas/op';
-import { parseSlides } from './slides';
+import { parseSlides, planSlides } from './slides';
 import { classifyLink, dirname, type Link } from './links';
 import { isTextPath, textToMarkdown } from './text';
 import { DOC_SCALES, docScaleIndex, docZoomStep } from '../canvas/zoom';
@@ -51,7 +51,9 @@ export type DocAction =
   | { do: 'up' }
   | { do: 'copyPath' }
   | { do: 'scale'; dir: 1 | -1 | 0 }
-  | { do: 'encoding' };
+  | { do: 'encoding' }
+  | { do: 'deck' }
+  | { do: 'expand' };
 
 /** 操作モードのキー(17.4)。抜けるキー(Esc・Ctrl+[・q)はキャンバスが受け持つ */
 export const docKeys: Record<string, DocAction> = {
@@ -84,9 +86,11 @@ export const docKeys: Record<string, DocAction> = {
   '-': { do: 'scale', dir: -1 },
   '=': { do: 'scale', dir: 0 },
   e: { do: 'encoding' },
+  s: { do: 'deck' },
+  E: { do: 'expand' },
 };
 /** 複数のウィンドウで操作モードのとき、フォーカス中のウィンドウだけで行う操作(ブラウザの履歴・検索欄・目次・コピーなど) */
-const LEAD_ONLY = new Set<DocAction['do']>(['back', 'forward', 'search', 'toc', 'up', 'copyPath', 'encoding']);
+const LEAD_ONLY = new Set<DocAction['do']>(['back', 'forward', 'search', 'toc', 'up', 'copyPath', 'encoding', 'deck', 'expand']);
 
 /** 操作パネルの Markdown の節(4.4)。続けてキーで選ぶもの(f / F / yf、目次)は、押すと操作モードに入る */
 const O = ja.docOps;
@@ -98,6 +102,7 @@ export const docCommands: CommandDef<DocAction>[] = [
   { id: docKeys['g g']!, key: 'gg', label: O.top }, { id: docKeys.G!, key: 'G', label: O.bottom },
   { id: docKeys['+']!, key: '+', label: O.larger }, { id: docKeys['-']!, key: '-', label: O.smaller }, { id: docKeys['=']!, key: '=', label: O.resetScale },
   { id: docKeys.e!, key: 'e', label: O.encoding },
+  { id: docKeys.s!, key: 's', label: O.deck }, { id: docKeys.E!, key: 'E', label: O.expand },
   { id: docKeys['g u']!, key: 'gu', label: O.up }, { id: docKeys['y y']!, key: 'yy', label: O.copyPath },
 ];
 
@@ -141,7 +146,7 @@ function BarButton({
   onClick: () => void;
   disabled?: boolean;
   pressed?: boolean;
-  /** 戻る・進む(バーの中央に大きめに出す) */
+  /** 戻る・進む・ページ送り(大きめに出す) */
   large?: boolean;
   ref?: Ref<HTMLButtonElement>;
 }) {
@@ -183,6 +188,13 @@ type Props = FrameProps & {
   /** 文字の大きさ(17.3。ウィンドウの表示倍率としてセットに入れる。21.2)と、変えたとき */
   zoom?: number;
   onZoom: (zoom: number) => void;
+  /** スライド用 Markdown の1ページだけを出す(キャンバスに広げたスライドのウィンドウ。21.7)。ページの番号 */
+  section?: number;
+  /** スライド用 Markdown をスライドとして出すか(21.5)と、変える */
+  deck: boolean;
+  onDeck: (on: boolean) => void;
+  /** スライド用 Markdown をキャンバスに広げる(21.7) */
+  onExpand: (path: string) => void;
 };
 
 export function DocumentWindow({
@@ -205,6 +217,10 @@ export function DocumentWindow({
   onPager,
   zoom,
   onZoom,
+  section: sectionProp,
+  deck: deckOn,
+  onDeck,
+  onExpand,
   ...frame
 }: Props) {
   const opMode = frame.opMode;
@@ -329,7 +345,17 @@ export function DocumentWindow({
   // 描画し直したら、覚えておいた位置へ
   const doc = loaded?.path === path ? loaded.doc : null;
   /** スライド用 Markdown(21.5)なら、そのページ */
-  const deck = useMemo(() => (doc && !doc.large && !isImage && !isTextPath(path) ? parseSlides(doc.text) : null), [doc, isImage, path]);
+  const slides = useMemo(() => (doc && !doc.large && !isImage && !isTextPath(path) ? parseSlides(doc.text) : null), [doc, isImage, path]);
+  /** キャンバスに広げたスライドのウィンドウ(21.7)なら、そのページ(ファイルの行を除いた文章)。リンクで移った先の文書は丸ごと出す */
+  const section = sectionProp !== undefined && index === 0 ? sectionProp : undefined;
+  const sectionDeck = useMemo(() => {
+    if (section === undefined || !slides || !doc) return null;
+    const plan = planSlides(doc.text);
+    const page = plan?.pages[section];
+    return plan && page ? { deck: { pages: [page.page], paginate: plan.paginate }, count: plan.pages.length } : null;
+  }, [section, slides, doc]);
+  /** スライドとして描くもの: スライドのウィンドウのページか、スライドとして出すと決めたスライド用 Markdown */
+  const deck = sectionDeck?.deck ?? (deckOn ? slides : null);
   const [slidePage, setSlidePage] = useState(0);
   // 別の文書へ移ったら、最初のページから
   const [pagePath, setPagePath] = useState(path);
@@ -555,6 +581,18 @@ export function DocumentWindow({
         return copy(path);
       case 'scale':
         return onZoom(docZoomStep(zoom, a.dir));
+      // スライドとしての表示と、ふつうの Markdown の表示を切り替える(21.5)
+      // 読み込む前は、スライド用かどうか分からないので何もしない
+      case 'deck':
+        if (!doc) return;
+        if (!slides) return onMessage(ja.notSlideDoc);
+        if (sectionDeck) return;
+        onDeck(!deckOn);
+        return onMessage(deckOn ? ja.deckOff : ja.deckOn);
+      case 'expand':
+        if (!doc) return;
+        if (!slides) return onMessage(ja.notSlideDoc);
+        return onExpand(path);
       case 'encoding': {
         // 手で選べる文字コードを順に切り替える(15.8)。UTF-16 などほかのものからは UTF-8 へ
         if (!doc) return;
@@ -581,8 +619,17 @@ export function DocumentWindow({
 
   /** 操作モードのキー(キャンバスから受け取る)。使ったら true */
   const onKey = useStable((k: KeyInfo, ctx: OpContext): boolean => {
-    // スライド: スクロール・リンクヒント・目次・検索は使わず、hjkl・矢印でページを送る(21.5)。+ - = は文字の大きさ
+    // スライド: スクロール・リンクヒント・目次・検索は使わず、hjkl・矢印でページを送る(21.5)。+ - = は文字の大きさ。
+    // s でふつうの表示へ、E でキャンバスに広げる。キャンバスに広げたスライドのウィンドウは1ページだけなので送らない
     if (deck) {
+      if (k.key === 's' || k.key === 'E') {
+        if (ctx.lead) run({ do: k.key === 's' ? 'deck' : 'expand' });
+        return true;
+      }
+      if (sectionDeck) {
+        if (k.key === '+' || k.key === '-' || k.key === '=') run({ do: 'scale', dir: k.key === '+' ? 1 : k.key === '-' ? -1 : 0 });
+        return k.key in docKeys || k.key === 'g' || k.key === 'h' || k.key === 'l';
+      }
       const d = ({ h: -1, k: -1, ArrowLeft: -1, ArrowUp: -1, l: 1, j: 1, ArrowRight: 1, ArrowDown: 1 } as Record<string, number>)[k.key];
       const to = d ? shownPage + d : k.key === 'g' ? 0 : k.key === 'G' ? pageCount - 1 : null;
       if (to !== null) {
@@ -672,13 +719,14 @@ export function DocumentWindow({
   useLayoutEffect(() => {
     onPagerRef.current = onPager;
   });
-  const isDeck = deck !== null;
+  const isDeck = deck !== null && sectionDeck === null;
   useEffect(() => {
     onPagerRef.current(isDeck ? pager : null);
     return () => onPagerRef.current(null);
   }, [isDeck, pager]);
 
-  const name = basename(path);
+  // キャンバスに広げたスライドのウィンドウは「slides.md 3枚目」
+  const name = section !== undefined ? ja.slideSection(basename(path), section + 1) : basename(path);
   const large = doc?.large ?? false;
   return (
     <WindowFrame
@@ -709,7 +757,16 @@ export function DocumentWindow({
               <div className="doc-message">{ja.loading}</div>
             ) : deck ? (
               <Suspense fallback={<div className="doc-message">{ja.loading}</div>}>
-                <SlideView deck={deck} page={shownPage} path={path} root={root} externalImages={externalImages} zoom={DOC_SCALES[scale]!} onLink={follow} />
+                <SlideView
+                  deck={deck}
+                  page={sectionDeck ? 0 : shownPage}
+                  number={sectionDeck ? section! + 1 : undefined}
+                  path={path}
+                  root={root}
+                  externalImages={externalImages}
+                  zoom={DOC_SCALES[scale]!}
+                  onLink={follow}
+                />
               </Suspense>
             ) : large ? (
               <div className="md-body" data-testid="doc-body">
@@ -797,8 +854,14 @@ export function DocumentWindow({
           }}
         />
       )}
-      {deck ? (
-        <footer className="doc-status" data-testid="doc-status">
+      {sectionDeck ? (
+        <footer className="doc-status deck" data-testid="doc-status">
+          <span className="doc-note" data-testid="slide-page">
+            {ja.pdfPage(section! + 1, sectionDeck.count)}
+          </span>
+        </footer>
+      ) : deck ? (
+        <footer className="doc-status deck" data-testid="doc-status">
           <div className="doc-status-side" />
           <div className="doc-nav">
             <BarButton large icon="arrowBack" label={ja.slidePrev} disabled={shownPage === 0} onClick={() => goSlide(shownPage - 1)} />
@@ -811,6 +874,11 @@ export function DocumentWindow({
         </footer>
       ) : (
       <footer className="doc-status" data-testid="doc-status">
+        {/* 戻る・進むはこのウィンドウの中で移った文書の間だけ(4.5)。押しやすいよう大きめにし、バーの左に置く */}
+        <div className="doc-nav">
+          <BarButton large icon="arrowBack" label={ja.docBack} disabled={!canBack} onClick={() => nav.back()} />
+          <BarButton large icon="arrowForward" label={ja.docForward} disabled={!canForward} onClick={() => nav.forward()} />
+        </div>
         <div className="doc-status-side">
           {deleted && <span className="doc-note error">{ja.docDeleted}</span>}
           {large && <span className="doc-note">{ja.docLarge}</span>}
@@ -825,11 +893,6 @@ export function DocumentWindow({
               )}
             </>
           )}
-        </div>
-        {/* 戻る・進むはブラウザの戻る・進むと同じ(4.5)。押しやすいよう、バーの中央に大きめに置く */}
-        <div className="doc-nav">
-          <BarButton large icon="arrowBack" label={ja.docBack} disabled={!canBack} onClick={() => nav.back()} />
-          <BarButton large icon="arrowForward" label={ja.docForward} disabled={!canForward} onClick={() => nav.forward()} />
         </div>
         <div className="doc-status-side end">
           {!isImage && (

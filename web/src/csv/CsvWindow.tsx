@@ -8,6 +8,7 @@ import { basename } from '../format';
 import { ja } from '../i18n/ja';
 import type { CsvAction } from './keys';
 import type { CsvShot } from './tableShot';
+import { DOC_SCALES, docScaleIndex } from '../canvas/zoom';
 
 const CsvView = lazy(() => import('./CsvView'));
 
@@ -20,14 +21,16 @@ type Props = FrameProps & {
   onOp: (w: OpWindow | null) => void;
   onShare: (m: unknown) => void;
   onShot: (s: CsvShot | null) => void;
+  /** 文字の大きさ(ウィンドウの表示倍率としてセットに入れる。21.2) */
+  zoom?: number;
 };
 
-export function CsvWindow({ id, path, events, onMessage, onRegister, onOp, onShare, onShot, ...frame }: Props) {
+export function CsvWindow({ id, path, events, onMessage, onRegister, onOp, onShare, onShot, zoom, ...frame }: Props) {
   return (
     <WindowFrame {...frame} testId="csv-window" name={basename(path)} icon="table">
       <div className="csv">
         <Suspense fallback={<div className="doc-message">{ja.loading}</div>}>
-          <CsvView id={id} path={path} events={events} opMode={frame.opMode} onMessage={onMessage} onRegister={onRegister} onOp={onOp} onShare={onShare} onShot={onShot} />
+          <CsvView id={id} path={path} events={events} opMode={frame.opMode} onMessage={onMessage} onRegister={onRegister} onOp={onOp} onShare={onShare} onShot={onShot} scale={DOC_SCALES[docScaleIndex(zoom)]} />
         </Suspense>
       </div>
     </WindowFrame>

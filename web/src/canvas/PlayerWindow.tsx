@@ -28,6 +28,8 @@ export type PlayerApi = {
   fullscreen(): void;
   /** 比較ウィンドウの表示を前 / 次へ切り替える(h / l・c) */
   cycleMode?(dir: 1 | -1): void;
+  /** 比較ウィンドウのスライダーの境目を動かす(スライダーの表示でなければ何もせず false) */
+  nudgeSlider?(dir: 1 | -1): boolean;
   /** 画像の拡大・縮小(+ / -) */
   zoomBy?(f: number): void;
   /** 画像をフィットに戻す(ノーマルモードの =。21.2) */

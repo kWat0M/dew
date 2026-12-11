@@ -117,13 +117,14 @@
 }
 
 
-/* タスクバーのグループのタブ(21.3)と、グループに入っているウィンドウのタブ */
+/* タスクバーのグループのタブ(最大画面モード。21.3)と、グループに入っているウィンドウのタブの印(タイルモード) */
 .chip.group-chip {
   gap: 6px;
 }
 
-.chip.grouped {
-  opacity: 0.72;
+.chip-group-mark {
+  display: inline-flex;
+  color: var(--md-sys-color-primary);
 }
 
 .chip.drop-target {

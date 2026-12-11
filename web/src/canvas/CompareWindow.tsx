@@ -224,6 +224,16 @@ export function CompareWindow({ api: apiRef, onHasAudio, id, initialMode, onMode
     [],
   );
 
+  // ← / → でスライダーの境目を 5% ずつ動かす
+  const nudgeSlider = useCallback(
+    (dir: 1 | -1) => {
+      if (mode !== 'slider') return false;
+      setSplit((x) => Math.round(Math.max(0, Math.min(1, x + dir * 0.05)) * 100) / 100);
+      return true;
+    },
+    [mode],
+  );
+
   useImperativeHandle(apiRef, () => ({
     toggle: togglePlay,
     isPaused: () => master()?.paused ?? true,
@@ -251,7 +261,8 @@ export function CompareWindow({ api: apiRef, onHasAudio, id, initialMode, onMode
     toggleZoom: () => {},
     fullscreen,
     cycleMode,
-  }), [togglePlay, seek, probe, cycleMode, seekBy, step, rate, setSpeed, fullscreen]);
+    nudgeSlider,
+  }), [togglePlay, seek, probe, cycleMode, nudgeSlider, seekBy, step, rate, setSpeed, fullscreen]);
 
   // 各ファイルの配置
   const aspectOf = (i: number) => aspects[i] ?? aspects[0] ?? 16 / 9;

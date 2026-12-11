@@ -126,9 +126,12 @@ test('ノーマルモードの m でフォーカス中のウィンドウを最�
   await expect(win(page, 'image.png')).toBeHidden();
   await expect(page.locator('[data-testid="player-window"]:visible')).toHaveCount(2);
 
-  // 最大化中でも最小化でき、最大化は解ける
+  // 最大化中(最大画面モード)の m は、今のページを最小化して次のページを出す(21.2)。f でタイルに戻ると、最大化は解ける
   await page.keyboard.press('f');
   await page.keyboard.press('m');
+  await expect(page.locator('[data-testid="player-window"]:visible')).toHaveCount(1);
+  await expect(page.locator('[data-testid="player-window"]:visible')).toHaveClass(/maximized/);
+  await page.keyboard.press('f');
   await expect(page.locator('[data-testid="player-window"]:visible')).toHaveCount(1);
   await taskbar(page).filter({ hasText: 'mp4v.mp4' }).click();
   const area = await page.getByTestId('canvas-area').boundingBox();

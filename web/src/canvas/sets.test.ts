@@ -6,6 +6,7 @@ const layout = {
   rects: new Map([[3, { x: 0.1, y: 0.2, w: 0.5, h: 0.4 }]]),
   minimized: new Set([4]),
   maximized: 4,
+  stage: null,
 };
 
 describe('ウィンドウのセット', () => {
@@ -43,7 +44,7 @@ describe('ウィンドウのセット', () => {
         { id: 3, path: '/w/c.csv', media: 'csv' },
         { id: 8, path: '', media: 'other', group: [1, 3], title: '比べる' },
       ],
-      { mode: 'tile', rects: new Map(), minimized: new Set(), maximized: null },
+      { mode: 'tile', rects: new Map(), minimized: new Set(), maximized: null, stage: null },
       2,
     );
     expect(set.windows.map((w) => w.path)).toEqual(['/w/a.png', '/w/b.png', '/w/c.csv']);
@@ -100,5 +101,36 @@ describe('ウィンドウのセット', () => {
 
   it('書き出す名前は日時入り', () => {
     expect(setFileName(new Date(2026, 11, 10, 9, 5, 7))).toBe('dew-canvas-20261210-090507.json');
+  });
+  it('出しているグループ・最小化したグループ・列と行の数・スライドのページ(21.2、21.7、21.8)が戻る', () => {
+    const set = buildSet(
+      [
+        { id: 1, path: '/w/s.md', media: 'markdown', slide: 2, deck: true },
+        { id: 2, path: '/w/b.png', media: 'image' },
+        { id: 8, path: '', media: 'other', group: [1, 2], grid: { cols: 3, rows: 1 } },
+        { id: 9, path: '', media: 'other', group: [2] },
+      ],
+      { mode: 'tile', rects: new Map(), minimized: new Set([9]), maximized: null, stage: 8, grid: { rows: 2 } },
+      1,
+    );
+    expect(set.windows[0]).toEqual({ path: '/w/s.md', media: 'markdown', slide: 2, deck: true });
+    expect(set.groups).toEqual([
+      { at: 2, members: [0, 1], grid: { cols: 3, rows: 1 } },
+      { at: 2, members: [1], minimized: true },
+    ]);
+    expect(set.stage).toBe(0);
+    expect(set.grid).toEqual({ rows: 2 });
+    const back = parseSet(JSON.stringify(set));
+    expect(back).toEqual(set);
+    let next = 30;
+    const groupIds: (number | undefined)[] = [];
+    withGroups([{ index: 0, win: { id: 10 } }, { index: 1, win: { id: 11 } }], back.groups, [10, 11], () => next++, groupIds);
+    expect(groupIds).toEqual([30, 31]);
+    const l = layoutOf(back, [10, 11], groupIds);
+    expect(l.stage).toBe(30);
+    expect([...l.minimized]).toEqual([31]);
+    expect(l.grid).toEqual({ rows: 2 });
+    // 読めない列と行の数は自動
+    expect(parseSet('{"format":"dew-canvas","version":1,"layout":"tile","windows":[],"grid":{"cols":0,"rows":"2"}}').grid).toBeUndefined();
   });
 });

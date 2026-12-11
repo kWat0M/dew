@@ -103,7 +103,7 @@ test('文書のリンクで移った先から、ブラウザの戻る・進む�
   await expect(h1).toHaveText('B の文書');
 });
 
-test('文書の戻る・進むのボタンはウィンドウの中の文書の間でブラウザの戻る・進むと同じで、ウィンドウの中央にある', async ({ page, dew }) => {
+test('文書の戻る・進むのボタンはウィンドウの中の文書の間でブラウザの戻る・進むと同じで、下部のバーの左にある', async ({ page, dew }) => {
   copyMd(dew);
   await start(page, dew);
   const win = await openDoc(page, dew, 'docs/b.md');
@@ -126,11 +126,12 @@ test('文書の戻る・進むのボタンはウィンドウの中の文書の�
   await expect(back).toBeDisabled();
   await page.goBack();
   await onHome(page);
-  // 2つのボタンの中ほどが、ウィンドウの横幅の中央にある
+  // 2つのボタンは下部のバーの左端に並ぶ(ほかのボタンと重ならないように。2026-12-11 変更)
   await page.goForward();
   const box = (await win.boundingBox())!;
   const b = (await back.boundingBox())!;
   const f = (await forward.boundingBox())!;
-  expect(Math.abs((b.x + f.x + f.width) / 2 - (box.x + box.width / 2))).toBeLessThan(8);
+  expect(b.x - box.x).toBeLessThan(16);
+  expect(f.x).toBeGreaterThan(b.x);
   expect(b.width).toBeGreaterThanOrEqual(36);
 });
