@@ -30,6 +30,8 @@ export type SetWindow = {
   slide?: number;
   /** スライド用 Markdown をスライドとして出す(21.5) */
   deck?: boolean;
+  /** Markdown・HTML をソースで出す(21.6) */
+  source?: boolean;
 };
 
 /** グループ(21.3)。at はグループのタブの前にあるウィンドウの数、members は windows の番号。grid は列と行の数(21.8) */
@@ -98,6 +100,7 @@ function readWindow(v: unknown): SetWindow | null {
   if (num(v.zoom) && (v.zoom as number) !== 1) w.zoom = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, v.zoom as number));
   if (!w.members && num(v.slide) && Number.isInteger(v.slide) && (v.slide as number) >= 0) w.slide = v.slide as number;
   if (!w.members && v.deck === true) w.deck = true;
+  if (!w.members && v.source === true) w.source = true;
   return w;
 }
 
@@ -177,6 +180,7 @@ export type SetSource = {
   zoom?: number;
   slide?: number;
   deck?: boolean;
+  source?: boolean;
   grid?: Grid;
 };
 
@@ -224,6 +228,7 @@ export function buildSet(items: SetSource[], layout: CanvasLayout, focused: numb
       ...(w.zoom !== undefined && w.zoom !== 1 && { zoom: w.zoom }),
       ...(w.slide !== undefined && { slide: w.slide }),
       ...(w.deck && { deck: true }),
+      ...(w.source && { source: true }),
     })),
     ...(groups.length && { groups }),
     ...(stage !== null && { stage }),
@@ -321,7 +326,7 @@ export async function resolveSet(set: WindowSet): Promise<Resolved> {
       return;
     }
     const k = media(w.path);
-    if (k !== undefined) wins.push({ index, win: { path: w.path, media: k, title: w.title, zoom: w.zoom, slide: w.slide, deck: w.deck } });
+    if (k !== undefined) wins.push({ index, win: { path: w.path, media: k, title: w.title, zoom: w.zoom, slide: w.slide, deck: w.deck, source: w.source } });
   });
   return { wins, missing: [...missing] };
 }

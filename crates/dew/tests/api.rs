@@ -92,6 +92,43 @@ fn media_supports_range() {
     assert_eq!(res.bytes().unwrap().as_ref(), &full[10..20]);
 }
 
+/// HTML を描くための原ファイル(21.6): パスを URL の道筋にし、相対パスの CSS も届く。スクリプトは CSP で止める
+#[test]
+fn raw_serves_files_by_path_without_scripts() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::create_dir(root.path().join("site")).unwrap();
+    std::fs::write(
+        root.path().join("site/index.html"),
+        "<link rel=stylesheet href=s.css><h1>Hi</h1>",
+    )
+    .unwrap();
+    std::fs::write(root.path().join("site/s.css"), "h1{color:red}").unwrap();
+    let a = Instance::new();
+    a.dew(&[
+        "--port",
+        &free_port().to_string(),
+        "--root",
+        root.path().to_str().unwrap(),
+    ]);
+    let dir = root.path().canonicalize().unwrap();
+    let base = format!("/api/raw{}/site", dir.to_str().unwrap());
+    let page = a.get(&format!("{base}/index.html"));
+    assert_eq!(page.status(), 200);
+    assert!(
+        page.headers()["content-type"]
+            .to_str()
+            .unwrap()
+            .starts_with("text/html")
+    );
+    assert_eq!(
+        page.headers()["content-security-policy"],
+        "sandbox allow-same-origin"
+    );
+    let css = a.get(&format!("{base}/s.css"));
+    assert_eq!(css.text().unwrap(), "h1{color:red}");
+    assert_eq!(a.get("/api/raw/etc/passwd").status(), 403);
+}
+
 #[test]
 fn probe_thumb_sprite_and_segment_times() {
     let a = Instance::new();

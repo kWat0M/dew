@@ -70,6 +70,7 @@ import group from '@material-symbols/svg-400/rounded/grid_view.svg?raw';
 import slideshow from '@material-symbols/svg-400/rounded/slideshow.svg?raw';
 import pdf from '@material-symbols/svg-400/rounded/picture_as_pdf.svg?raw';
 import text from '@material-symbols/svg-400/rounded/description.svg?raw';
+import code from '@material-symbols/svg-400/rounded/code.svg?raw';
 import './icons.css';
 
 const svgs = {
@@ -79,7 +80,7 @@ const svgs = {
   history, help, menu, power, tile, free, search, sync, compare, zoomIn, zoomOut, keyboard, record, stopRecord, article, table, copy,
   arrowBack, arrowForward, toc, textDecrease, textIncrease, arrowUp, arrowDown, dropDown,
   filter, filterOff, visibility, palette, tune, check, download, upload, camera, region, monitor, fileOpen, fileSave,
-  group, slideshow, pdf, text, encoding,
+  group, slideshow, pdf, text, encoding, code,
 };
 
 export type IconName = keyof typeof svgs;

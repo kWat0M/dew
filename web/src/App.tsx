@@ -773,6 +773,7 @@ export function App() {
           onZoom={(id, zoom) => setWindows((ws) => ws.map((w) => (w.id === id ? { ...w, zoom: zoom === 1 ? undefined : zoom } : w)))}
           onGroupGrid={(id, grid) => setWindows((ws) => ws.map((w) => (w.id === id ? { ...w, grid } : w)))}
           onDeck={(id, deck) => setWindows((ws) => ws.map((w) => (w.id === id ? { ...w, deck: deck || undefined } : w)))}
+          onSource={(id, source) => setWindows((ws) => ws.map((w) => (w.id === id ? { ...w, source: source || undefined } : w)))}
           onCompare={openCompare}
           onExportSlides={() => void exportSlides()}
           onExpandSlides={(path) => void expandSlides(path)}

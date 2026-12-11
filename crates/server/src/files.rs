@@ -140,7 +140,7 @@ pub(crate) fn entry(path: &Path) -> Entry {
         media: if kind == EntryKind::Dir {
             MediaKind::Other
         } else {
-            media_kind(&name)
+            media_kind_of(path)
         },
         kind,
         size: meta.as_ref().map_or(0, |m| m.len()),
@@ -157,7 +157,11 @@ pub(crate) fn entry(path: &Path) -> Entry {
 /// 拡張子から種別を決める
 pub(crate) fn media_kind(name: &str) -> MediaKind {
     // 名前が .env のファイル(拡張子がない扱いになる)も設定として開く(21.6)
-    if Path::new(name).file_name().and_then(|n| n.to_str()) == Some(".env") {
+    // Makefile もソースコードとして開く(21.6)
+    if matches!(
+        Path::new(name).file_name().and_then(|n| n.to_str()),
+        Some(".env" | "Makefile" | "makefile" | "GNUmakefile")
+    ) {
         return MediaKind::Text;
     }
     let ext = Path::new(name)
@@ -177,9 +181,42 @@ pub(crate) fn media_kind(name: &str) -> MediaKind {
         "txt" | "log" | "json" | "yaml" | "yml" | "toml" | "ini" | "conf" | "cfg" | "env" => {
             MediaKind::Text
         }
+        // ソースコード(21.6。色分けは rehype-highlight に入っている言語だけ)。.ts は media_kind_of で中身を見る
+        "py" | "pyw" | "pyi" | "js" | "mjs" | "cjs" | "jsx" | "tsx" | "mts" | "cts" | "rs"
+        | "c" | "h" | "cpp" | "cc" | "cxx" | "hpp" | "hh" | "hxx" | "go" | "java" | "kt"
+        | "kts" | "cs" | "swift" | "rb" | "php" | "pl" | "pm" | "lua" | "r" | "sql" | "sh"
+        | "bash" | "zsh" | "mk" | "css" | "scss" | "less" | "html" | "htm" | "xml" | "diff"
+        | "patch" | "graphql" | "gql" | "ino" | "vb" | "wat" | "wast" => MediaKind::Text,
         "pdf" => MediaKind::Pdf,
         _ => MediaKind::Other,
     }
+}
+
+/// パスから種別を決める。拡張子が `.ts` のものは、MPEG-TS の動画か TypeScript かを中身で分ける(21.6)
+pub(crate) fn media_kind_of(path: &Path) -> MediaKind {
+    let kind = media_kind(&path.to_string_lossy());
+    let ts = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("ts"));
+    if ts && !is_mpeg_ts(path) {
+        MediaKind::Text
+    } else {
+        kind
+    }
+}
+
+/// MPEG-TS か(188 バイトごとのパケットの先頭が同期バイト 0x47)。読めないものは動画のままにする
+fn is_mpeg_ts(path: &Path) -> bool {
+    use std::io::Read;
+    let Ok(f) = std::fs::File::open(path) else {
+        return true;
+    };
+    let mut buf = Vec::with_capacity(189);
+    if f.take(189).read_to_end(&mut buf).is_err() {
+        return true;
+    }
+    buf.len() == 189 && buf[0] == 0x47 && buf[188] == 0x47
 }
 
 /// 起動したユーザーの権限で読めるか(ディレクトリは中を一覧できるか)。
@@ -281,12 +318,31 @@ mod tests {
         assert_eq!(media_kind("a.MP4"), MediaKind::Video);
         assert_eq!(media_kind("a.webp"), MediaKind::Image);
         assert_eq!(media_kind("a.flac"), MediaKind::Audio);
-        assert_eq!(media_kind("Makefile"), MediaKind::Other);
+        assert_eq!(media_kind("Makefile"), MediaKind::Text);
+        assert_eq!(media_kind("main.py"), MediaKind::Text);
+        assert_eq!(media_kind("lib.RS"), MediaKind::Text);
+        assert_eq!(media_kind("App.tsx"), MediaKind::Text);
+        assert_eq!(media_kind("Dockerfile"), MediaKind::Other);
         assert_eq!(media_kind("README.MD"), MediaKind::Markdown);
         assert_eq!(media_kind("run.log"), MediaKind::Text);
         assert_eq!(media_kind("dew-canvas.json"), MediaKind::Text);
         assert_eq!(media_kind("compose.YML"), MediaKind::Text);
         assert_eq!(media_kind("/w/.env"), MediaKind::Text);
         assert_eq!(media_kind("slides.pdf"), MediaKind::Pdf);
+    }
+
+    #[test]
+    fn ts_is_video_or_typescript_by_content() {
+        let dir = tempfile::tempdir().unwrap();
+        let video = dir.path().join("clip.ts");
+        let mut packets = vec![0u8; 188 * 2];
+        packets[0] = 0x47;
+        packets[188] = 0x47;
+        std::fs::write(&video, packets).unwrap();
+        let code = dir.path().join("main.ts");
+        std::fs::write(&code, "export const a = 1;\n".repeat(20)).unwrap();
+        assert_eq!(media_kind_of(&video), MediaKind::Video);
+        assert_eq!(media_kind_of(&code), MediaKind::Text);
+        assert_eq!(media_kind_of(&dir.path().join("lib.rs")), MediaKind::Text);
     }
 }

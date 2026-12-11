@@ -11,7 +11,7 @@ use dew_media::Cache;
 use dew_protocol::{MediaKind, Probe};
 
 use crate::App;
-use crate::files::{ApiError, PathQuery, media_kind, resolve};
+use crate::files::{ApiError, PathQuery, media_kind_of, resolve};
 
 fn failed(e: anyhow::Error) -> ApiError {
     match e.downcast_ref::<dew_media::MissingTool>() {
@@ -45,7 +45,7 @@ pub(crate) async fn thumb(
     Query(q): Query<PathQuery>,
 ) -> Result<Response, ApiError> {
     let p = file(&app, &q.path)?;
-    let video = match media_kind(&q.path) {
+    let video = match media_kind_of(&p) {
         MediaKind::Video => true,
         MediaKind::Image => false,
         _ => {

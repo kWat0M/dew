@@ -26,7 +26,7 @@ use std::time::Duration;
 use anyhow::{Context, bail};
 use axum::Router;
 use axum::extract::{Query, Request, State};
-use axum::http::{StatusCode, header};
+use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::{Json, middleware};
@@ -244,6 +244,7 @@ fn router(app: Arc<App>) -> Router {
         .route("/info", get(info))
         .route("/tree", get(files::tree))
         .route("/media", get(media))
+        .route("/raw/{*path}", get(raw))
         .route("/history", get(history::list).post(history::add))
         .route("/live/session", post(live::session))
         .route("/live/record", post(live::record))
@@ -314,6 +315,22 @@ async fn media(
         return media::segment(&app, &q.path, q.seg.unwrap_or(0)).await;
     }
     files::media(&app, &q.path, req).await
+}
+
+/// `GET /api/raw/<パス>`: HTML を描くための原ファイル(21.6)。ファイルのパスを URL の道筋にするので、HTML の中の
+/// 相対パス(CSS・画像)もここに届く。スクリプトは動かさない(CSP の sandbox。同じオリジンのままにして、キャンバスから
+/// スクロールや倍率を操作する。ADR 0044)
+async fn raw(
+    State(app): State<Arc<App>>,
+    axum::extract::Path(path): axum::extract::Path<String>,
+    req: Request,
+) -> Result<Response, files::ApiError> {
+    let mut res = files::media(&app, &format!("/{path}"), req).await?;
+    res.headers_mut().insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static("sandbox allow-same-origin"),
+    );
+    Ok(res)
 }
 
 /// `POST /api/open`: CLI からの表示指示を、最後に操作したタブへ送る(F10)

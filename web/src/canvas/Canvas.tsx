@@ -19,6 +19,7 @@ import { Dialog } from '../ui/Dialog';
 import { PlayerWindow, type PlayerApi } from './PlayerWindow';
 import { DocumentWindow, HINT_CHARS, hintLabels, type DocAction } from '../doc/DocumentWindow';
 import { PdfWindow } from '../doc/PdfWindow';
+import { hasSource } from '../doc/text';
 import { CsvWindow } from '../csv/CsvWindow';
 import type { CsvAction } from '../csv/keys';
 import type { Events } from '../api/events';
@@ -56,6 +57,8 @@ export type Win = {
   slide?: number;
   /** スライド用 Markdown をスライドとして出す(21.5) */
   deck?: boolean;
+  /** Markdown・HTML をソースで出す(21.6) */
+  source?: boolean;
   /** グループのタイルの列と行の数(21.8) */
   grid?: Grid;
 };
@@ -350,6 +353,8 @@ type Props = {
   onExpandSlides: (path: string) => void;
   /** スライド用 Markdown をスライドとして出すかを変えた(21.5) */
   onDeck: (id: number, deck: boolean) => void;
+  /** Markdown・HTML をソースで出すかを変えた(21.6) */
+  onSource: (id: number, source: boolean) => void;
   /** 同期再生と配置(操作パネルの設定のチェックボックスに出す。21.1) */
   onView: (v: { synced: boolean; free: boolean }) => void;
 };
@@ -525,7 +530,11 @@ export function Canvas(p: Props) {
     if (liveInput) return H.input;
     let own: [string, string][];
     switch (kindOf(lead)) {
-      case 'doc': own = lead.slide !== undefined ? H.slideSection : paged.has(lead.id) ? H.slideDoc : H.doc; break;
+      case 'doc':
+        own = lead.slide !== undefined ? H.slideSection : paged.has(lead.id) ? H.slideDoc : H.doc;
+        // ソースに切り替えられるのは Markdown・HTML だけ(21.6)
+        if (!hasSource(lead.path)) own = own.filter(([k]) => k !== 'c');
+        break;
       case 'csv': own = H.csv; break;
       case 'pdf': own = H.pdf; break;
       case 'compare': own = lead.members!.some((m) => m.media === 'video') ? [...H.compare, ...H.compareVideo] : H.compare; break;
@@ -1936,6 +1945,8 @@ export function Canvas(p: Props) {
                 section={w.slide}
                 deck={w.deck ?? false}
                 onDeck={(on) => p.onDeck(w.id, on)}
+                source={w.source ?? false}
+                onSource={(on) => p.onSource(w.id, on)}
                 onExpand={p.onExpandSlides}
               />
             );

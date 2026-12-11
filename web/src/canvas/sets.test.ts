@@ -102,11 +102,12 @@ describe('ウィンドウのセット', () => {
   it('書き出す名前は日時入り', () => {
     expect(setFileName(new Date(2026, 11, 10, 9, 5, 7))).toBe('dew-canvas-20261210-090507.json');
   });
-  it('出しているグループ・最小化したグループ・列と行の数・スライドのページ(21.2、21.7、21.8)が戻る', () => {
+  it('出しているグループ・最小化したグループ・列と行の数・スライドのページ・ソースの表示(21.2、21.6、21.7、21.8)が戻る', () => {
     const set = buildSet(
       [
         { id: 1, path: '/w/s.md', media: 'markdown', slide: 2, deck: true },
         { id: 2, path: '/w/b.png', media: 'image' },
+        { id: 3, path: '/w/i.html', media: 'text', source: true },
         { id: 8, path: '', media: 'other', group: [1, 2], grid: { cols: 3, rows: 1 } },
         { id: 9, path: '', media: 'other', group: [2] },
       ],
@@ -114,9 +115,10 @@ describe('ウィンドウのセット', () => {
       1,
     );
     expect(set.windows[0]).toEqual({ path: '/w/s.md', media: 'markdown', slide: 2, deck: true });
+    expect(set.windows[2]).toEqual({ path: '/w/i.html', media: 'text', source: true });
     expect(set.groups).toEqual([
-      { at: 2, members: [0, 1], grid: { cols: 3, rows: 1 } },
-      { at: 2, members: [1], minimized: true },
+      { at: 3, members: [0, 1], grid: { cols: 3, rows: 1 } },
+      { at: 3, members: [1], minimized: true },
     ]);
     expect(set.stage).toBe(0);
     expect(set.grid).toEqual({ rows: 2 });

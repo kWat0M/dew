@@ -82,6 +82,8 @@ export const api = {
   /** 画像の元の画素値(16bit RGBA) */
   pixelsUrl: (path: string) => `/api/pixels?${q(path)}`,
   mediaUrl: (path: string) => `/api/media?${q(path)}`,
+  /** HTML を描くための原ファイル(21.6)。パスを URL の道筋にするので、HTML の中の相対パスも届く。v は読み直すたびに変える */
+  rawUrl: (path: string, v = 0) => `/api/raw${path.split('/').map(encodeURIComponent).join('/')}?v=${v}`,
   /** CSV(16.8): モード・列など。大規模モードで読み込み中なら ready が false */
   csvSchema: (path: string, o: CsvOptions) => getJson<CsvSchema>(`/api/csv/schema?${csvq(path, o)}`),
   /** Home のプレビュー: 先頭20行・最大10列(15.5) */

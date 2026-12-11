@@ -25,6 +25,17 @@
   color: var(--md-sys-color-error);
 }
 
+/* HTML を描く枠(21.6)。高さは中身に合わせ、スクロールはウィンドウの側で行う。倍率は枠ごと拡大する */
+.html-frame-box {
+  overflow: hidden;
+}
+
+.html-frame {
+  display: block;
+  border: 0;
+  transform-origin: 0 0;
+}
+
 .md-plain {
   margin: 0;
   white-space: pre-wrap;
