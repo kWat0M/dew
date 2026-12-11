@@ -106,6 +106,18 @@ test('最大画面モードの h / l・m・数字 + G とタスクバー', async
   await expect(b).toHaveClass(/maximized/);
   await press(page, 'l');
   await expect(page.getByRole('status')).toContainText('ほかに出せるページがありません');
+  // 最小化しているページを H / L で出して m を押すと、最小化を解く(m は最小化の切り替え)
+  await press(page, 'L');
+  await expect(c).toBeVisible();
+  await expect(taskbar(page).nth(2)).toHaveClass(/minimized/);
+  await expect(page.locator('.canvas-hints')).toContainText('最小化を解く');
+  await press(page, 'm');
+  await expect(page.getByRole('status')).toContainText('最小化を解きました');
+  await expect(taskbar(page).nth(2)).not.toHaveClass(/minimized/);
+  await expect(c).toBeVisible();
+  await press(page, 'm');
+  await expect(taskbar(page).nth(2)).toHaveClass(/minimized/);
+  await expect(b).toHaveClass(/maximized/);
   // タブを押すとそのページを出し、最小化していれば戻す。出しているページのタブを押すと最小化する
   await taskbar(page).nth(2).click();
   await expect(c).toBeVisible();

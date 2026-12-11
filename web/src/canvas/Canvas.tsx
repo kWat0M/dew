@@ -516,6 +516,7 @@ export function Canvas(p: Props) {
         ...(hideBar && { s: ja.hintBarShow }),
         ...(p.globalMuted && { M: ja.hintUnmute }),
         ...(fullView && { f: ja.hintRestore, 'h/j/k/l': ja.hintFullMove }),
+        ...(fullView && minimized.has(pages[currentPage()]?.id ?? -1) && { m: ja.hintUnminimize }),
         ...(focusedWin?.live?.recording && { R: ja.hintRecordStop }),
       };
       return H.normal.map(([k, l]) => [k, now[k] ?? l]);
@@ -786,6 +787,12 @@ export function Canvas(p: Props) {
     const ids = new Set(page.group ?? [page.id]);
     p.onFocus(ws.filter((w) => !minimized.has(w.id) && !ids.has(w.id)).at(-1)?.id ?? null);
   };
+  /** 最大画面モードの m: 今のページが最小化していれば戻し(H / L で出したもの)、でなければ最小化して次へ */
+  const toggleMinPage = (page: Win) => {
+    if (!minimized.has(page.id)) return minimizePage(page);
+    unminimize(page.id);
+    p.onMessage(ja.pageRestored);
+  };
   /** 番号へ(数字 + G。21.2): 最大画面モードではその番号のページを出し、タイルモードではその番号のウィンドウを選ぶ(最小化していれば戻す) */
   const jumpTo = (n: number) => {
     if (fullView) {
@@ -971,7 +978,7 @@ export function Canvas(p: Props) {
       case 'operate': return enterOp();
       case 'maximize': return p.focused !== null && toggleMaximize(p.focused);
       case 'minimize':
-        if (fullView) return minimizePage(pages[currentPage()]!);
+        if (fullView) return toggleMinPage(pages[currentPage()]!);
         return p.focused !== null && minimize(p.focused);
       case 'all': {
         // 1つでも止まっていれば全部再生、全部再生中なら全部止める(比較用)
@@ -1069,7 +1076,7 @@ export function Canvas(p: Props) {
         return setMode('tile');
       case 'layout': return toggleLayout();
       case 'minimize':
-        if (fullView) return minimizePage(pages[currentPage()]!);
+        if (fullView) return toggleMinPage(pages[currentPage()]!);
         return f !== null && minimize(f);
       case 'maximize': return f !== null && toggleMaximize(f);
       case 'only': return closeIds(ws.filter((w) => w.id !== f).map((w) => w.id));
@@ -1718,8 +1725,8 @@ export function Canvas(p: Props) {
               if (tabDragged.current) return;
               if (compact) return focus(w.id);
               if (fullView) {
-                // ページのタブ: 出しているページなら最小化して次へ、ほかはそのページを出す(最小化していれば戻す)
-                if (now) return minimizePage(w);
+                // ページのタブ: 出しているページなら最小化して次へ(最小化していれば戻す)、ほかはそのページを出す(最小化していれば戻す)
+                if (now) return toggleMinPage(w);
                 unminimize(w.id);
                 return showPage(w);
               }
