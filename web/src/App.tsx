@@ -9,14 +9,16 @@ import type { LiveWindow } from './protocol/LiveWindow';
 import { useSettings } from './settings';
 import { Dialog } from './ui/Dialog';
 import { CONFIRM_BYTES, prepare, start as startDownload, type DownloadItem } from './download';
-import { dirname, formatSize, join } from './format';
+import { basename, dirname, formatSize, join } from './format';
 import type { DownloadSize } from './protocol/DownloadSize';
 import { OpsPanel } from './ui/OpsPanel';
 import type { ToolbarActions } from './ui/Toolbar';
 import { HistoryWindow } from './history/HistoryWindow';
 import type { CompareMode } from './canvas/CompareWindow';
-import { buildSet, isSetFile, layoutOf, parseSet, resolveSet, setFileName, type WindowSet } from './canvas/sets';
+import { buildSet, isSetFile, layoutOf, parseSet, resolveSet, setFileName, withGroups, type WindowSet } from './canvas/sets';
 import { saveBlob } from './canvas/snapshot';
+import { slideSet, slidesFileName, slidesMarkdown } from './canvas/slideCanvas';
+import { planSlides, type SlidePlan } from './doc/slides';
 import { SaveDialog, type SaveTarget, type SaveWhere } from './canvas/SaveDialog';
 import { OpenDialog } from './canvas/OpenDialog';
 import { docCommands } from './doc/DocumentWindow';
@@ -198,20 +200,34 @@ export function App() {
   }, []);
 
   // 保存先を選ぶ画面(20.4): キャンバスの画像とウィンドウのセットを、このパソコンかサーバー側に保存する。前回の保存先を覚えておく
-  type SaveRequest = { blob: Blob; name: string; title: string; done: (where: string) => string };
+  /** make があれば、保存先のディレクトリ(サーバー側に保存するとき。このパソコンなら null)に合わせて中身を作る */
+  type SaveRequest = { blob: Blob; name: string; title: string; done: (where: string) => string; make?: (dir: string | null) => Blob };
+  /** グループを作る(21.3)。タスクバーでは、グループのウィンドウのうち最後のものの次に置く */
+  const onGroup = (members: number[]) => {
+    const id = nextId.current++;
+    setWindows((ws) => {
+      const last = Math.max(...members.map((m) => ws.findIndex((w) => w.id === m)));
+      const next = [...ws];
+      next.splice(last + 1, 0, { id, path: '', media: 'other', group: members });
+      return next;
+    });
+    return id;
+  };
+  /** キャンバスの同期再生と配置(操作パネルの設定に出す。21.1) */
+  const [canvasView, setCanvasView] = useState({ synced: false, free: false });
   const [saveReq, setSaveReq] = useState<(SaveRequest & { where: SaveWhere; dir: string }) | null>(null);
   const saveTo = async (t: SaveTarget): Promise<string | null> => {
     const req = saveReq;
     if (!req) return null;
     let where: string;
     if (t.where === 'local') {
-      saveBlob(req.blob, req.name);
+      saveBlob(req.make?.(null) ?? req.blob, req.name);
       where = ja.savedLocal(req.name);
     } else {
       if (!t.dir) return ja.saveNeedDir;
       if (!t.name) return ja.saveNeedName;
       try {
-        const r = await api.saveFile(t.dir, t.name, req.blob);
+        const r = await api.saveFile(t.dir, t.name, req.make?.(t.dir) ?? req.blob);
         where = ja.savedServer(join(t.dir, r.name));
       } catch (e) {
         return e instanceof Error ? e.message : String(e);
@@ -241,8 +257,12 @@ export function App() {
    * restore(読み直したときの自動の復元)では、覚えておいた ID をそのまま使う(ブラウザの履歴がウィンドウを指せるように)
    */
   const applySet = useCallback(
-    async (set: WindowSet, how: 'import' | 'restore', savedIds?: number[]) => {
-      const { wins, missing } = await resolveSet(set);
+    async (set: WindowSet, how: 'import' | 'restore' | 'slides', savedIds?: number[]) => {
+      const resolved = await resolveSet(set);
+      const missing = resolved.missing;
+      // スライド用 Markdown から広げるときは、dew で表示できないファイルを開かない(21.7)
+      const unsupported = how === 'slides' ? resolved.wins.filter(({ win }) => win.media === 'other').map(({ win }) => basename(win.path)) : [];
+      const wins = how === 'slides' ? resolved.wins.filter(({ win }) => win.media !== 'other') : resolved.wins;
       // 戻している間に別のファイルが開かれたら、戻さない
       if (how === 'restore' && windowsRef.current.some((w) => !w.live)) return;
       const live = windowsRef.current.filter((w) => w.live);
@@ -255,13 +275,24 @@ export function App() {
       for (const { index } of wins) ids[index] = reuse ? savedIds![index] : nextId.current++;
       if (reuse) nextId.current = Math.max(nextId.current, ...savedIds!.map((id) => id + 1));
       const added = wins.map(({ index, win }) => ({ ...win, id: ids[index]! }));
-      setWindows([...live, ...added]);
-      const focus = (set.focused !== null ? ids[set.focused] : undefined) ?? added.at(-1)?.id ?? live.at(-1)?.id ?? null;
+      const groupIds: (number | undefined)[] = [];
+      // スライドから広げたとき、開けたウィンドウが1つだけになったグループは、グループにしない(そのウィンドウのページにする)
+      const groups = how === 'slides' ? set.groups?.map((g) => (g.members.filter((i) => ids[i] !== undefined).length < 2 ? { ...g, members: [] } : g)) : set.groups;
+      const items = withGroups(
+        wins.map(({ index }, i) => ({ index, win: added[i]! })),
+        groups,
+        ids,
+        () => nextId.current++,
+        groupIds,
+      );
+      setWindows([...live, ...items]);
+      const focus = (set.focused !== null ? ids[set.focused] : undefined) ?? added[0]?.id ?? live.at(-1)?.id ?? null;
       setFocused(focus);
-      canvasRun.current?.setLayout(layoutOf(set, ids as number[]));
-      const done = how === 'restore' ? ja.setRestored(added.length) : ja.setImported(added.length);
-      setMessage([done, ...(missing.length ? [ja.setMissing(missing)] : [])].join('\n'));
-      if (how === 'import') goCanvas(focus);
+      canvasRun.current?.setLayout(layoutOf(set, ids as number[], groupIds));
+      const pages = items.filter((w) => ('group' in w && w.group ? w.group.length > 0 : !items.some((g) => 'group' in g && g.group?.includes(w.id)))).length;
+      const done = how === 'restore' ? ja.setRestored(added.length) : how === 'slides' ? ja.slidesExpanded(pages, added.length) : ja.setImported(added.length);
+      setMessage([done, ...(missing.length ? [ja.setMissing(missing)] : []), ...(unsupported.length ? [ja.slidesUnsupported(unsupported)] : [])].join('\n'));
+      if (how !== 'restore') goCanvas(focus);
     },
     [goCanvas],
   );
@@ -282,16 +313,57 @@ export function App() {
   /** w E: 書き出す(保存先を選んでから) */
   const exportSet = useCallback(() => {
     const wins = windowsRef.current.filter((w) => !w.live);
-    if (!wins.length) return setMessage(ja.setEmpty);
+    const count = wins.filter((w) => !w.group).length;
+    if (!count) return setMessage(ja.setEmpty);
     const layout = canvasRun.current?.layout();
     if (!layout) return;
     const set = buildSet(wins, layout, focusedRef.current);
-    const live = windowsRef.current.length - wins.length;
+    const live = windowsRef.current.filter((w) => w.live).length;
     askSave({
       blob: new Blob([JSON.stringify(set, null, 2)], { type: 'application/json' }),
       name: setFileName(),
       title: ja.saveSetTitle,
-      done: (where) => `${ja.setExported(wins.length, live)}\n${where}`,
+      done: (where) => `${ja.setExported(count, live)}\n${where}`,
+    });
+  }, [askSave]);
+  /** スライド用 Markdown をキャンバスに広げる(md の操作モードの E・Home の S。21.7)。今開いているファイルのウィンドウは閉じる */
+  const expandSlides = useCallback(
+    async (path: string) => {
+      let plan: SlidePlan | null;
+      try {
+        plan = planSlides((await api.text(path)).text);
+      } catch (e) {
+        return setMessage(e instanceof Error ? e.message : String(e));
+      }
+      if (!plan) return setMessage(ja.notSlideDoc);
+      const set = slideSet(plan, path);
+      if (!set.windows.length) return setMessage(ja.slidesEmpty);
+      await applySet(set, 'slides');
+    },
+    [applySet],
+  );
+  /** w M: キャンバスのページをスライド用 Markdown に書き出す(21.7)。サーバー側に保存するときは、保存先からの相対パスにする */
+  const exportSlides = useCallback(async () => {
+    const wins = windowsRef.current.filter((w) => !w.live);
+    if (!wins.some((w) => !w.group)) return setMessage(ja.setEmpty);
+    // スライドのウィンドウ(広げたもの)は、そのページの文章を書く
+    const plans = new Map<string, SlidePlan | null>();
+    for (const path of new Set(wins.filter((w) => w.slide !== undefined).map((w) => w.path))) {
+      try {
+        plans.set(path, planSlides((await api.text(path)).text));
+      } catch {
+        plans.set(path, null);
+      }
+    }
+    const sectionText = (path: string, i: number) => plans.get(path)?.pages[i]?.text ?? null;
+    const make = (dir: string | null) => new Blob([slidesMarkdown(wins, dir, sectionText)], { type: 'text/markdown' });
+    const live = windowsRef.current.filter((w) => w.live).length;
+    askSave({
+      blob: make(null),
+      make,
+      name: slidesFileName(),
+      title: ja.saveSlidesTitle,
+      done: (where) => `${ja.slidesExported(live)}\n${where}`,
     });
   }, [askSave]);
   const importFile = useCallback(
@@ -351,7 +423,7 @@ export function App() {
       const wins = windows.filter((w) => !w.live);
       const layout = canvasRun.current?.layout();
       if (!wins.length) localStorage.removeItem(CANVAS_KEY);
-      else if (layout) localStorage.setItem(CANVAS_KEY, JSON.stringify({ set: buildSet(wins, layout, focused), ids: wins.map((w) => w.id) } satisfies SavedCanvas));
+      else if (layout) localStorage.setItem(CANVAS_KEY, JSON.stringify({ set: buildSet(wins, layout, focused), ids: wins.filter((w) => !w.group).map((w) => w.id) } satisfies SavedCanvas));
     } catch {
       // 覚えられない環境(プライベートウィンドウなど)では、自動の復元をしない
     }
@@ -377,7 +449,7 @@ export function App() {
       api.addHistory(files.map((f) => f.path));
       // 同じ文書がすでにあれば、新しく開かずにそのウィンドウへ(15.2)
       const existing = (f: Omit<Win, 'id'>) =>
-        windowsRef.current.find((w) => (f.media === 'markdown' || f.media === 'csv') && (isDocument(w) || isCsv(w)) && w.path === f.path);
+        windowsRef.current.find((w) => ['markdown', 'csv', 'text', 'pdf'].includes(f.media) && !w.live && !w.members && !w.group && w.slide === undefined && w.path === f.path);
       const fresh = files.filter((f) => !existing(f));
       const added = fresh.map((f) => ({ ...f, id: nextId.current++ }));
       if (added.length) setWindows((ws) => [...ws, ...added]);
@@ -571,6 +643,23 @@ export function App() {
         ]
       : [
           { label: ja.autoHideBar, checked: settings.autoHideBar, onChange: (v: boolean) => updateSettings({ autoHideBar: v }) },
+          // 押した値をすぐ出す(キャンバスからの知らせは描いたあとに届くので、それまで元の値に戻って見えないように)
+          {
+            label: ja.syncPlay,
+            checked: canvasView.synced,
+            onChange: (v: boolean) => {
+              setCanvasView((x) => ({ ...x, synced: v }));
+              canvasRun.current?.normal({ do: 'sync' });
+            },
+          },
+          {
+            label: ja.freeLayout,
+            checked: canvasView.free,
+            onChange: (v: boolean) => {
+              setCanvasView((x) => ({ ...x, free: v }));
+              canvasRun.current?.window({ do: 'layout' });
+            },
+          },
           { label: ja.syncAudio, checked: settings.syncAudio, onChange: (v: boolean) => updateSettings({ syncAudio: v }) },
         ]),
   ];
@@ -642,6 +731,7 @@ export function App() {
           liveCount={liveCount}
           onOpen={open}
           onCompare={openCompare}
+          onExpandSlides={(path) => void expandSlides(path)}
           onDownload={download}
           onCanvas={() => goCanvas()}
           onNavigate={onHomeNavigate}
@@ -669,11 +759,24 @@ export function App() {
           focused={focused}
           onFocus={setFocused}
           onClose={(ids) => {
-            const rest = windows.filter((w) => !ids.includes(w.id));
+            // 閉じたウィンドウはグループから外し、空になったグループは消す(21.3)
+            const rest = windows
+              .filter((w) => !ids.includes(w.id))
+              .map((w) => (w.group?.some((id) => ids.includes(id)) ? { ...w, group: w.group.filter((id) => !ids.includes(id)) } : w))
+              .filter((w) => !w.group || w.group.length > 0);
             setWindows(rest);
-            if (focused !== null && ids.includes(focused)) setFocused(rest.at(-1)?.id ?? null);
+            if (focused !== null && ids.includes(focused)) setFocused(rest.findLast((w) => !w.group)?.id ?? null);
           }}
           onReorder={(ids) => setWindows((ws) => ids.map((id) => ws.find((w) => w.id === id)!))}
+          onGroup={onGroup}
+          onUngroup={(id) => setWindows((ws) => ws.filter((w) => w.id !== id))}
+          onZoom={(id, zoom) => setWindows((ws) => ws.map((w) => (w.id === id ? { ...w, zoom: zoom === 1 ? undefined : zoom } : w)))}
+          onGroupGrid={(id, grid) => setWindows((ws) => ws.map((w) => (w.id === id ? { ...w, grid } : w)))}
+          onDeck={(id, deck) => setWindows((ws) => ws.map((w) => (w.id === id ? { ...w, deck: deck || undefined } : w)))}
+          onSource={(id, source) => setWindows((ws) => ws.map((w) => (w.id === id ? { ...w, source: source || undefined } : w)))}
+          onCompare={openCompare}
+          onExportSlides={() => void exportSlides()}
+          onExpandSlides={(path) => void expandSlides(path)}
           onHome={goHome}
           onHistory={() => setHistoryOpen(true)}
           onHelp={() => setHelpOpen(true)}
@@ -704,6 +807,7 @@ export function App() {
           onSave={onSaveImage}
           onImportSet={askOpen}
           onLayoutChange={onLayoutChange}
+          onView={setCanvasView}
         />
         <input
           ref={setInput}

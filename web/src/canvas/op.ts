@@ -29,3 +29,11 @@ export type OpWindow = {
   share?(m: unknown): boolean;
   hints?: OpHints;
 };
+
+/** ファイルの中のページ(スライド用 Markdown・PDF)。スライドモードでページを送るのに使う(21.4) */
+export type Pager = {
+  count(): number;
+  /** 今のページ(0 始まり) */
+  page(): number;
+  go(n: number): void;
+};

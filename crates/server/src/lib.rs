@@ -9,6 +9,7 @@ mod history;
 mod live;
 mod media;
 mod persist;
+mod scripts;
 mod shells;
 mod text;
 mod tls;
@@ -26,7 +27,7 @@ use std::time::Duration;
 use anyhow::{Context, bail};
 use axum::Router;
 use axum::extract::{Query, Request, State};
-use axum::http::{StatusCode, header};
+use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::{Json, middleware};
@@ -94,6 +95,8 @@ pub struct Ready {
 pub(crate) struct App {
     /// `dew rotate-token` で動いている間にも変わる
     token: RwLock<String>,
+    /// スクリプトを動かして HTML を描くときの鍵(起動ごと・トークンの作り直しごとに変える。ADR 0045)
+    script_key: RwLock<String>,
     pub instance_id: String,
     pub root: PathBuf,
     pub home: PathBuf,
@@ -118,6 +121,10 @@ impl App {
     pub(crate) fn token(&self) -> String {
         self.token.read().unwrap().clone()
     }
+
+    pub(crate) fn script_key(&self) -> String {
+        self.script_key.read().unwrap().clone()
+    }
 }
 
 /// サーバを起動し、止まるまで返らない。待ち受けを始めたら `on_ready` を呼ぶ
@@ -136,6 +143,7 @@ pub async fn serve(cfg: Config, on_ready: impl FnOnce(&Ready)) -> anyhow::Result
 
     let app = Arc::new(App {
         token: RwLock::new(store.token()),
+        script_key: RwLock::new(random_hex(32)),
         instance_id: store.instance_id(),
         home: if cfg.home.starts_with(&cfg.root) {
             cfg.home.clone()
@@ -244,6 +252,8 @@ fn router(app: Arc<App>) -> Router {
         .route("/info", get(info))
         .route("/tree", get(files::tree))
         .route("/media", get(media))
+        .route("/raw/{*path}", get(raw))
+        .route("/script-key", get(scripts::key))
         .route("/history", get(history::list).post(history::add))
         .route("/live/session", post(live::session))
         .route("/live/record", post(live::record))
@@ -272,6 +282,7 @@ fn router(app: Arc<App>) -> Router {
     Router::new()
         .nest("/api", api)
         .route("/open", get(open_page))
+        .route("/js/{key}/{*path}", get(scripts::file))
         .route("/ws/events", get(events::ws))
         .route("/ws/live/{id}", get(live::ws))
         .route("/ws/live-audio", get(live::audio_ws))
@@ -314,6 +325,22 @@ async fn media(
         return media::segment(&app, &q.path, q.seg.unwrap_or(0)).await;
     }
     files::media(&app, &q.path, req).await
+}
+
+/// `GET /api/raw/<パス>`: HTML を描くための原ファイル(21.6)。ファイルのパスを URL の道筋にするので、HTML の中の
+/// 相対パス(CSS・画像)もここに届く。スクリプトは動かさない(CSP の sandbox。同じオリジンのままにして、キャンバスから
+/// スクロールや倍率を操作する。ADR 0044)
+async fn raw(
+    State(app): State<Arc<App>>,
+    axum::extract::Path(path): axum::extract::Path<String>,
+    req: Request,
+) -> Result<Response, files::ApiError> {
+    let mut res = files::media(&app, &format!("/{path}"), req).await?;
+    res.headers_mut().insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static("sandbox allow-same-origin"),
+    );
+    Ok(res)
 }
 
 /// `POST /api/open`: CLI からの表示指示を、最後に操作したタブへ送る(F10)
@@ -371,6 +398,7 @@ async fn rotate(State(app): State<Arc<App>>) -> Result<Json<RotateTokenResponse>
         .rotate_token()
         .map_err(|e| files::ApiError::Internal(format!("{e:#}")))?;
     *app.token.write().unwrap() = token.clone();
+    *app.script_key.write().unwrap() = random_hex(32);
     app.hub.disconnect_all();
     Ok(Json(RotateTokenResponse { token }))
 }

@@ -1,0 +1,28 @@
+/* PDF のウィンドウ(21.6)。ページは描く前から大きさを取っておき、スクロールの長さが変わらないようにする */
+.pdf-scroll {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  background: var(--md-sys-color-surface-container-low);
+}
+
+.pdf-scroll.slide {
+  overflow: hidden;
+}
+
+.pdf-inner {
+  position: relative;
+}
+
+.pdf-page {
+  position: absolute;
+  background: var(--md-sys-color-surface-container-highest);
+  box-shadow: var(--md-sys-elevation-level1);
+}
+
+.pdf-page canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}

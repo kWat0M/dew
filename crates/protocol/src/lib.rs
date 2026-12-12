@@ -64,6 +64,10 @@ pub enum MediaKind {
     Markdown,
     /// CSV / TSV(ドキュメントウィンドウで開く。15.1、16章)
     Csv,
+    /// テキスト・ログ・JSON・設定(ドキュメントウィンドウで開く。21.6)
+    Text,
+    /// PDF(21.6)
+    Pdf,
     Other,
 }
 
@@ -206,6 +210,14 @@ pub struct ShellRequest {
 pub struct ShellCount {
     /// activate 中のシェルの数
     pub count: u32,
+}
+
+/// `GET /api/script-key` の応答: スクリプトを動かして HTML を描くときの鍵(21.6)
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ScriptKey {
+    pub key: String,
 }
 
 /// `POST /api/rotate-token` の応答(14.6)

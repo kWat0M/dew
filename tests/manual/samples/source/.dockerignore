@@ -1,0 +1,4 @@
+# 色分けに対応していない形式の確認用
+node_modules
+target
+*.log

@@ -49,6 +49,7 @@ import visibility from '@material-symbols/svg-400/rounded/visibility.svg?raw';
 import palette from '@material-symbols/svg-400/rounded/palette.svg?raw';
 import tune from '@material-symbols/svg-400/rounded/tune.svg?raw';
 import copy from '@material-symbols/svg-400/rounded/content_copy.svg?raw';
+import encoding from '@material-symbols/svg-400/rounded/translate.svg?raw';
 import arrowBack from '@material-symbols/svg-400/rounded/arrow_back.svg?raw';
 import arrowForward from '@material-symbols/svg-400/rounded/arrow_forward.svg?raw';
 import toc from '@material-symbols/svg-400/rounded/toc.svg?raw';
@@ -65,6 +66,11 @@ import region from '@material-symbols/svg-400/rounded/screenshot_region.svg?raw'
 import monitor from '@material-symbols/svg-400/rounded/screenshot_monitor.svg?raw';
 import fileOpen from '@material-symbols/svg-400/rounded/file_open.svg?raw';
 import fileSave from '@material-symbols/svg-400/rounded/file_save.svg?raw';
+import group from '@material-symbols/svg-400/rounded/grid_view.svg?raw';
+import slideshow from '@material-symbols/svg-400/rounded/slideshow.svg?raw';
+import pdf from '@material-symbols/svg-400/rounded/picture_as_pdf.svg?raw';
+import text from '@material-symbols/svg-400/rounded/description.svg?raw';
+import code from '@material-symbols/svg-400/rounded/code.svg?raw';
 import './icons.css';
 
 const svgs = {
@@ -74,6 +80,7 @@ const svgs = {
   history, help, menu, power, tile, free, search, sync, compare, zoomIn, zoomOut, keyboard, record, stopRecord, article, table, copy,
   arrowBack, arrowForward, toc, textDecrease, textIncrease, arrowUp, arrowDown, dropDown,
   filter, filterOff, visibility, palette, tune, check, download, upload, camera, region, monitor, fileOpen, fileSave,
+  group, slideshow, pdf, text, encoding, code,
 };
 
 export type IconName = keyof typeof svgs;

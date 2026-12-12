@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>描いて出す HTML の確認</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<h1>描いて出す HTML の確認</h1>
+<p>相対パスの CSS(<code>style.css</code>)で、見出しが色付きで、表に罫線が付けば効いています。</p>
+<p id="js">スクリプトは動かないので、この文は書き換わりません(<code>J</code> で動かすと書き換わります)。</p>
+<script>document.getElementById('js').textContent = 'J で JS を動かしているので、この文が書き換わりました。';</script>
+<h2>画像</h2>
+<p><img src="../slides/wide.svg" alt="横長の図" width="320"></p>
+<h2>表</h2>
+<table>
+<tr><th>キー</th><th>働き</th></tr>
+<tr><td>c</td><td>ソース / 描いた表示</td></tr>
+<tr><td>J</td><td>JS を動かす</td></tr>
+<tr><td>f</td><td>リンクヒント</td></tr>
+</table>
+<h2>リンク</h2>
+<ul>
+<li><a href="scripts.html">JS で動くページ(scripts.html)</a></li>
+<li><a href="../slides/slides.md">スライド用 Markdown</a></li>
+<li><a href="#bottom">このページの末尾へ</a></li>
+</ul>
+<h2>長い本文</h2>
+<p>スクロール(j / k)と検索(/)の確認用に、段落を並べています。</p>
+<p>一。dew は、コンテナの中のファイルをブラウザで見るためのツールです。</p>
+<p>二。HTML は、ブラウザで開いたときと同じように描きます。</p>
+<p>三。暗いテーマでも、背景色を指定していないページは白い地で描きます。</p>
+<p>四。中を押したあとも、dew のキーはそのまま効きます。</p>
+<p>五。検索は、描いた HTML の中も探します。</p>
+<p id="bottom">末尾の目印</p>
+</body>
+</html>

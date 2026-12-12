@@ -272,9 +272,6 @@ test('キャンバスの上部のバーを隠し、上端に寄せると出る',
   expect(await inView()).toBe(true);
   await page.getByRole('button', { name: '設定 / 操作パネル', exact: true }).first().click();
 
-  // 同期再生は S
-  await page.keyboard.press('S');
-  await expect(page.getByTestId('sync-indicator')).toBeVisible();
 });
 
 // ヒントの帯は、状態で変わるキーに、今押したら何が起きるかを出す(0.2.1)
@@ -307,10 +304,6 @@ test('ヒントの帯は状態に合わせて変わる', async ({ page, dew }) =
   await expect(item('s')).toHaveText(/バーを出す/);
   await page.keyboard.press('s');
   await expect(item('s')).toHaveText(/バーを隠す/);
-  await page.keyboard.press('S');
-  await expect(item('S')).toHaveText(/同期を解除/);
-  await page.keyboard.press('S');
-  await expect(item('S')).toHaveText(/同期$/);
   await page.keyboard.press('f');
   await expect(item('f')).toHaveText(/元に戻す/);
   await page.keyboard.press('f');

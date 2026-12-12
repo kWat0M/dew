@@ -194,7 +194,9 @@ test('w E で書き出したセットを w O と ドラッグ&ドロップで読
   await nameBox(page).press('Enter');
   await page.keyboard.press('q');
   // 自由配置にして、比較ウィンドウを最小化する
-  await page.getByRole('button', { name: 'タイル配置' }).click();
+  await page.keyboard.press('w');
+  await page.keyboard.press('t');
+  await page.keyboard.press('q');
   await page.getByTestId('compare-window').getByRole('button', { name: '最小化' }).click();
 
   // ノーマルモードの E では書き出さない
@@ -232,7 +234,7 @@ test('w E で書き出したセットを w O と ドラッグ&ドロップで読
   await expect(taskbar(page)).toHaveText([/1.*image\.png.*image\.jpg/, /2.*元の動画/]);
   await expect(page.getByTestId('compare-window')).toBeHidden();
   await expect(win(page, '元の動画')).toBeVisible();
-  await expect(page.getByRole('button', { name: '自由配置' })).toBeVisible();
+  await expect(page.getByTestId('canvas-area')).toHaveClass(/free/);
   await taskbar(page).first().click();
   await expect(page.getByRole('radio', { name: '差分' })).toHaveAttribute('aria-checked', 'true');
 

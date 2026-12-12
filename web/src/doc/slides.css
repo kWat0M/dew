@@ -1,0 +1,90 @@
+/* スライド用 Markdown(21.5)。16:9 の枠を、ウィンドウの中央に収める */
+.doc-scroll.slide {
+  overflow: hidden;
+  background: var(--md-sys-color-surface-container-lowest);
+}
+
+.doc-scroll.slide::after {
+  display: none;
+}
+
+.slide-box {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+
+.slide-frame {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  display: flex;
+  overflow: hidden;
+  background: var(--md-sys-color-surface);
+  color: var(--md-sys-color-on-surface);
+  transform-origin: center;
+}
+
+.slide-bg {
+  position: absolute;
+  inset: 0;
+  background-position: center;
+  background-repeat: no-repeat;
+}
+
+.slide-bg.cover {
+  background-size: cover;
+}
+
+.slide-bg.contain {
+  background-size: contain;
+}
+
+.slide-bg.left {
+  right: 50%;
+}
+
+.slide-bg.right {
+  left: 50%;
+}
+
+.slide-content {
+  position: relative;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  padding: 56px 72px;
+  overflow: hidden;
+}
+
+/* 背景を左 / 右半分に置いたときは、本文を残りの半分に */
+.slide-frame.split-left .slide-content {
+  margin-left: 50%;
+  width: 50%;
+}
+
+.slide-frame.split-right .slide-content {
+  width: 50%;
+}
+
+.slide-md.md-body {
+  max-width: none;
+  margin: 0;
+  padding: 0;
+}
+
+.slide-md.md-body > :first-child {
+  margin-top: 0;
+}
+
+.slide-md.md-body img {
+  max-height: 100%;
+}
+
+.slide-number {
+  position: absolute;
+  right: 32px;
+  bottom: 20px;
+  color: var(--md-sys-color-on-surface-variant);
+  font: var(--md-sys-typescale-title-medium);
+}

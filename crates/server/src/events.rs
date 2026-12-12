@@ -16,7 +16,7 @@ use notify::{RecursiveMode, Watcher};
 use tokio::sync::{Notify, mpsc};
 
 use crate::App;
-use crate::files::{media_kind, resolve};
+use crate::files::{media_kind_of, resolve};
 
 /// 変更通知をまとめる時間。書き込み中のファイルで通知が続いても、この間隔で1回にする
 const COALESCE: Duration = Duration::from_millis(100);
@@ -239,7 +239,7 @@ fn open_event(path: &Path) -> ServerEvent {
         media: if kind == EntryKind::Dir {
             MediaKind::Other
         } else {
-            media_kind(&path.to_string_lossy())
+            media_kind_of(path)
         },
     }
 }

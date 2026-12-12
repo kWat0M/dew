@@ -88,6 +88,8 @@
   /* 中の重なり順(CSV の見出し・行番号、文書の検索欄など)をウィンドウの中に閉じ込める。
      ないと、ほかのウィンドウを最大化・手前にしたときに、その上に突き抜けて残る */
   isolation: isolate;
+  /* 中身(文書の下部のバーなど)を、ウィンドウの幅で出し分ける */
+  container: window / inline-size;
 }
 
 /* フォーカス中・操作モード・入力モードは、枠の色で示す(dew 独自のトークン。theme/frame.css) */
@@ -112,6 +114,21 @@
 
 .window.maximized {
   z-index: 2;
+}
+
+
+/* タスクバーのグループのタブ(最大画面モード。21.3)と、グループに入っているウィンドウのタブの印(タイルモード) */
+.chip.group-chip {
+  gap: 6px;
+}
+
+.chip-group-mark {
+  display: inline-flex;
+  color: var(--md-sys-color-primary);
+}
+
+.chip.drop-target {
+  outline: 2px solid var(--md-sys-color-primary);
 }
 
 .window:fullscreen {
@@ -335,9 +352,8 @@
 .which-key {
   position: fixed;
   right: 16px;
-  bottom: 16px;
-  min-width: 240px;
-  padding: 12px 16px;
+  bottom: 48px;
+  padding: 4px 4px 4px 16px;
   border-radius: var(--md-sys-shape-corner-medium);
   background: var(--md-sys-color-surface-container-high);
   box-shadow: var(--md-sys-elevation-level2);
@@ -345,11 +361,9 @@
 }
 
 .which-key-title {
-  margin-bottom: 6px;
   font: var(--md-sys-typescale-title-small);
 }
 
-.which-key-row,
 .help-row {
   display: flex;
   gap: 12px;
@@ -882,4 +896,25 @@
 .canvas.compact .global-mute {
   height: 48px;
   min-width: 48px;
+}
+
+/* スライドモード(21.4): 上部のバー・ヒントの帯・タブバーと、ウィンドウのタイトルバー・下部のバー・枠を隠し、中身だけを出す */
+.canvas.slide-mode .canvas-bar,
+.canvas.slide-mode .canvas-hints,
+.canvas.slide-mode .side-edge,
+.canvas.slide-mode .side-tabs,
+.canvas.slide-mode .top-edge,
+.canvas.slide-mode .window-title,
+.canvas.slide-mode .doc-status,
+.canvas.slide-mode .image-bar,
+.canvas.slide-mode .controls,
+.canvas.slide-mode .resize-handle {
+  display: none;
+}
+
+.canvas.slide-mode .window {
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  outline: none;
 }

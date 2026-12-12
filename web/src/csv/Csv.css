@@ -26,14 +26,14 @@
 .csv-head,
 .csv-tr {
   display: flex;
-  height: 28px;
+  height: var(--csv-row, 28px);
 }
 
 .csv-head {
   position: sticky;
   top: 0;
   z-index: 3;
-  height: 32px;
+  height: var(--csv-head, 32px);
   background: var(--md-sys-color-surface-container-high);
   border-bottom: 1px solid var(--md-sys-color-outline-variant);
 }
@@ -62,11 +62,11 @@
 
 .csv-rownum {
   padding: 0 8px;
-  line-height: 28px;
   text-align: right;
   color: var(--md-sys-color-on-surface-variant);
   font: var(--md-sys-typescale-label-medium);
-  line-height: 28px;
+  font-size: calc(12px * var(--csv-scale, 1));
+  line-height: var(--csv-row, 28px);
 }
 
 .csv-th,
@@ -85,6 +85,8 @@
   align-items: center;
   gap: 4px;
   font: var(--md-sys-typescale-title-small);
+  /* 文字の大きさ(21.2)。行の高さ・列の幅は表が合わせる */
+  font-size: calc(14px * var(--csv-scale, 1));
   background: var(--md-sys-color-surface-container-high);
   cursor: pointer;
 }
@@ -109,7 +111,8 @@
 }
 
 .csv-td {
-  line-height: 28px;
+  font-size: calc(14px * var(--csv-scale, 1));
+  line-height: var(--csv-row, 28px);
   background: inherit;
 }
 

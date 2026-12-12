@@ -146,5 +146,5 @@ test('タイル配置での拡大・縮小は、自由配置でできる操作�
   await openPanel(page);
   await panel(page).getByTestId('ops-quick').getByRole('button', { name: /^拡大/ }).click();
   await expect(page.getByRole('status')).toContainText('自由配置');
-  await expect(page.getByRole('button', { name: 'タイル配置' })).toBeVisible();
+  await expect(page.getByTestId('canvas-area')).not.toHaveClass(/free/);
 });

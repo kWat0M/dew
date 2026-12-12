@@ -16,14 +16,17 @@ import type { MediaKind } from '../protocol/MediaKind';
 import type { TextDoc } from '../protocol/TextDoc';
 import type { TextEncoding } from '../protocol/TextEncoding';
 import { useStable } from '../useStable';
-import type { HintMode, OpContext, OpWindow } from '../canvas/op';
+import type { HintMode, OpContext, OpWindow, Pager } from '../canvas/op';
+import { parseSlides, planSlides } from './slides';
 import { classifyLink, dirname, type Link } from './links';
+import { hasSource, isHtmlPath, isPlainPath, isTextPath, textToMarkdown } from './text';
+import { HtmlFrame, ScriptHtmlFrame, sendScript, type ScriptCommand } from './HtmlFrame';
+import { DOC_SCALES, docScaleIndex, docZoomStep } from '../canvas/zoom';
 import './DocumentWindow.css';
 
 const MarkdownView = lazy(() => import('./MarkdownView'));
+const SlideView = lazy(() => import('./SlideView'));
 
-/** 文字の大きさの5段階(17.3) */
-const SCALES = [0.8, 0.9, 1, 1.15, 1.3];
 /** j / k で動かす量 */
 const LINE = 60;
 /** h / l で動かす量 */
@@ -49,7 +52,11 @@ export type DocAction =
   | { do: 'up' }
   | { do: 'copyPath' }
   | { do: 'scale'; dir: 1 | -1 | 0 }
-  | { do: 'encoding' };
+  | { do: 'encoding' }
+  | { do: 'deck' }
+  | { do: 'source' }
+  | { do: 'scripts' }
+  | { do: 'expand' };
 
 /** 操作モードのキー(17.4)。抜けるキー(Esc・Ctrl+[・q)はキャンバスが受け持つ */
 export const docKeys: Record<string, DocAction> = {
@@ -82,9 +89,13 @@ export const docKeys: Record<string, DocAction> = {
   '-': { do: 'scale', dir: -1 },
   '=': { do: 'scale', dir: 0 },
   e: { do: 'encoding' },
+  s: { do: 'deck' },
+  c: { do: 'source' },
+  J: { do: 'scripts' },
+  E: { do: 'expand' },
 };
 /** 複数のウィンドウで操作モードのとき、フォーカス中のウィンドウだけで行う操作(ブラウザの履歴・検索欄・目次・コピーなど) */
-const LEAD_ONLY = new Set<DocAction['do']>(['back', 'forward', 'search', 'toc', 'up', 'copyPath', 'encoding']);
+const LEAD_ONLY = new Set<DocAction['do']>(['back', 'forward', 'search', 'toc', 'up', 'copyPath', 'encoding', 'deck', 'source', 'scripts', 'expand']);
 
 /** 操作パネルの Markdown の節(4.4)。続けてキーで選ぶもの(f / F / yf、目次)は、押すと操作モードに入る */
 const O = ja.docOps;
@@ -96,6 +107,7 @@ export const docCommands: CommandDef<DocAction>[] = [
   { id: docKeys['g g']!, key: 'gg', label: O.top }, { id: docKeys.G!, key: 'G', label: O.bottom },
   { id: docKeys['+']!, key: '+', label: O.larger }, { id: docKeys['-']!, key: '-', label: O.smaller }, { id: docKeys['=']!, key: '=', label: O.resetScale },
   { id: docKeys.e!, key: 'e', label: O.encoding },
+  { id: docKeys.s!, key: 's', label: O.deck }, { id: docKeys.c!, key: 'c', label: O.source }, { id: docKeys.J!, key: 'J', label: O.scripts }, { id: docKeys.E!, key: 'E', label: O.expand },
   { id: docKeys['g u']!, key: 'gu', label: O.up }, { id: docKeys['y y']!, key: 'yy', label: O.copyPath },
 ];
 
@@ -139,7 +151,7 @@ function BarButton({
   onClick: () => void;
   disabled?: boolean;
   pressed?: boolean;
-  /** 戻る・進む(バーの中央に大きめに出す) */
+  /** 戻る・進む・ページ送り(大きめに出す) */
   large?: boolean;
   ref?: Ref<HTMLButtonElement>;
 }) {
@@ -176,6 +188,23 @@ type Props = FrameProps & {
   onOpenFiles: (files: { path: string; media: MediaKind }[]) => void;
   onOpenDir: (dir: string) => void;
   onMessage: (m: string) => void;
+  /** スライド用 Markdown のページ(21.5)。スライドでなければ null */
+  onPager: (p: Pager | null) => void;
+  /** スライド用 Markdown か(スライドの表示・展開のキーをヒントの帯に出すかに使う) */
+  onSlides?: (on: boolean) => void;
+  /** 文字の大きさ(17.3。ウィンドウの表示倍率としてセットに入れる。21.2)と、変えたとき */
+  zoom?: number;
+  onZoom: (zoom: number) => void;
+  /** スライド用 Markdown の1ページだけを出す(キャンバスに広げたスライドのウィンドウ。21.7)。ページの番号 */
+  section?: number;
+  /** スライド用 Markdown をスライドとして出すか(21.5)と、変える */
+  deck: boolean;
+  onDeck: (on: boolean) => void;
+  /** Markdown・HTML をソースで出すか(21.6)と、変える */
+  source: boolean;
+  onSource: (on: boolean) => void;
+  /** スライド用 Markdown をキャンバスに広げる(21.7) */
+  onExpand: (path: string) => void;
 };
 
 export function DocumentWindow({
@@ -195,6 +224,16 @@ export function DocumentWindow({
   onOpenFiles,
   onOpenDir,
   onMessage,
+  onPager,
+  onSlides,
+  zoom,
+  onZoom,
+  section: sectionProp,
+  deck: deckOn,
+  onDeck,
+  source: sourceOn,
+  onSource,
+  onExpand,
   ...frame
 }: Props) {
   const opMode = frame.opMode;
@@ -205,17 +244,31 @@ export function DocumentWindow({
   const index = Math.min(wanted, visits.length - 1);
   const path = visits[index]!.path;
   const isImage = visits[index]!.image === true;
+  /** テキスト・ログ・JSON・設定(21.6)。コードブロックにして描く */
+  const isText = !isImage && isTextPath(path);
+  /** ソースで出す Markdown・HTML(21.6)。キャンバスに広げたスライドのウィンドウは描いたまま */
+  const showSource = sourceOn && !isImage && hasSource(path) && !(sectionProp !== undefined && index === 0);
+  /** 描いて出す HTML(21.6) */
+  const isHtml = !isImage && !showSource && isHtmlPath(path);
+  /** 描いた HTML の中の文書(検索・見出し・リンクヒントで使う) */
+  const [htmlDoc, setHtmlDoc] = useState<Document | null>(null);
+  /** HTML のスクリプトを動かして描くか(ウィンドウの中だけで覚え、別の文書へ移ったら止める。ADR 0045) */
+  const [scriptsAt, setScriptsAt] = useState<string | null>(null);
+  const scripts = isHtml && scriptsAt === path;
+  const htmlRoot = isHtml && !scripts ? htmlDoc : null;
   /** 文書ごとのスクロール位置(ウィンドウ内の番号 → 位置。戻ったときに同じ位置にする) */
   const scrolls = useRef(new Map<number, number>());
   /** リンクで移った直後: 先頭から(# があればその見出しから)出す */
   const fresh = useRef<{ hash?: string } | null>(null);
   const navState = useNavState();
+  const canBack = navState.back && index > 0;
+  const canForward = navState.forward && index < visits.length - 1;
   const [loaded, setLoaded] = useState<{ path: string; doc: TextDoc } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [deleted, setDeleted] = useState(false);
   const [reload, setReload] = useState(0);
   const [encodings, setEncodings] = useState<Record<string, TextEncoding>>({});
-  const [scale, setScale] = useState(2);
+  const scale = docScaleIndex(zoom);
   const [hints, setHints] = useState<{
     mode: HintMode;
     typed: string;
@@ -283,13 +336,24 @@ export function DocumentWindow({
     };
   }, [events, id, path]);
 
-  const body = () => scroller.current?.querySelector<HTMLElement>('[data-testid="doc-body"]') ?? null;
+  const body = () => htmlRoot?.body ?? scroller.current?.querySelector<HTMLElement>('[data-testid="doc-body"]') ?? null;
+
+  /** 要素(か検索の一致)の画面での位置。描いた HTML の中のものは、枠の位置と倍率を足す */
+  const boxOf = (x: Element | Range) => {
+    const r = x.getBoundingClientRect();
+    const owner = x instanceof Range ? x.startContainer.ownerDocument : x.ownerDocument;
+    const f = owner && owner !== document ? (owner.defaultView?.frameElement as HTMLElement | null) : null;
+    if (!f) return r;
+    const o = f.getBoundingClientRect();
+    const z = f.offsetWidth ? o.width / f.offsetWidth : 1;
+    return new DOMRect(o.left + r.left * z, o.top + r.top * z, r.width * z, r.height * z);
+  };
 
   /** 要素をスクロールの上端へ */
   const scrollToEl = (el: Element) => {
     const s = scroller.current;
     if (!s) return;
-    s.scrollTop += el.getBoundingClientRect().top - s.getBoundingClientRect().top;
+    s.scrollTop += boxOf(el).top - s.getBoundingClientRect().top;
   };
 
   const scrollToId = (target: string) => {
@@ -314,6 +378,28 @@ export function DocumentWindow({
 
   // 描画し直したら、覚えておいた位置へ
   const doc = loaded?.path === path ? loaded.doc : null;
+  /** スライド用 Markdown(21.5)なら、そのページ */
+  const slides = useMemo(() => (doc && !doc.large && !isImage && !isTextPath(path) ? parseSlides(doc.text) : null), [doc, isImage, path]);
+  /** キャンバスに広げたスライドのウィンドウ(21.7)なら、そのページ(ファイルの行を除いた文章)。リンクで移った先の文書は丸ごと出す */
+  const section = sectionProp !== undefined && index === 0 ? sectionProp : undefined;
+  const sectionDeck = useMemo(() => {
+    if (section === undefined || !slides || !doc) return null;
+    const plan = planSlides(doc.text);
+    const page = plan?.pages[section];
+    return plan && page ? { deck: { pages: [page.page], paginate: plan.paginate }, count: plan.pages.length } : null;
+  }, [section, slides, doc]);
+  /** スライドとして描くもの: スライドのウィンドウのページか、スライドとして出すと決めたスライド用 Markdown */
+  const deck = showSource ? null : (sectionDeck?.deck ?? (deckOn ? slides : null));
+  const [slidePage, setSlidePage] = useState(0);
+  // 別の文書へ移ったら、最初のページから
+  const [pagePath, setPagePath] = useState(path);
+  if (pagePath !== path) {
+    setPagePath(path);
+    setSlidePage(0);
+  }
+  const pageCount = deck?.pages.length ?? 0;
+  const shownPage = Math.min(slidePage, Math.max(0, pageCount - 1));
+  const goSlide = useStable((n: number) => setSlidePage(Math.max(0, Math.min(pageCount - 1, n))));
   useLayoutEffect(() => {
     const p = pending.current;
     const el = scroller.current;
@@ -395,8 +481,8 @@ export function DocumentWindow({
     const b = body();
     if (!s || !b) return [];
     const box = s.getBoundingClientRect();
-    return [...b.querySelectorAll<HTMLElement>('a[data-href], [data-hint="copy"]')].filter((a) => {
-      const r = a.getBoundingClientRect();
+    return [...b.querySelectorAll<HTMLElement>(htmlRoot ? 'a[href]' : 'a[data-href], [data-hint="copy"]')].filter((a) => {
+      const r = boxOf(a);
       return r.width > 0 && r.bottom > box.top && r.top < box.bottom && r.right > box.left && r.left < box.right;
     });
   };
@@ -409,10 +495,10 @@ export function DocumentWindow({
       mode,
       typed: '',
       items: hintTargets.current.slice(0, labels.length).map((el, i) => {
-        const r = el.getBoundingClientRect();
+        const r = boxOf(el);
         return {
           label: labels[i]!,
-          href: el.dataset.href,
+          href: el.dataset.href ?? el.getAttribute('href') ?? undefined,
           el,
           x: r.left - box.left + s.offsetLeft,
           y: r.top - box.top + s.offsetTop,
@@ -432,7 +518,7 @@ export function DocumentWindow({
 
   const headings = () => [...(body()?.querySelectorAll<HTMLElement>('h1, h2, h3, h4, h5, h6') ?? [])];
   /** 見出しの、スクロールの上端からの位置 */
-  const offsetOf = (el: Element) => el.getBoundingClientRect().top - scroller.current!.getBoundingClientRect().top;
+  const offsetOf = (el: Element) => boxOf(el).top - scroller.current!.getBoundingClientRect().top;
 
   /** ページ内検索(大文字小文字は区別しない)。一致を選択して見える位置へ */
   const runSearch = (query: string) => {
@@ -440,11 +526,12 @@ export function DocumentWindow({
     matches.current = [];
     if (b && query) {
       const q = query.toLowerCase();
-      const walker = document.createTreeWalker(b, NodeFilter.SHOW_TEXT);
+      const owner = b.ownerDocument;
+      const walker = owner.createTreeWalker(b, NodeFilter.SHOW_TEXT);
       for (let n = walker.nextNode(); n; n = walker.nextNode()) {
         const t = n.textContent!.toLowerCase();
         for (let i = t.indexOf(q); i >= 0; i = t.indexOf(q, i + q.length)) {
-          const r = document.createRange();
+          const r = owner.createRange();
           r.setStart(n, i);
           r.setEnd(n, i + q.length);
           matches.current.push(r);
@@ -464,15 +551,36 @@ export function DocumentWindow({
     const r = matches.current[i];
     const s = scroller.current;
     if (!r || !s) return;
-    const sel = window.getSelection();
+    const sel = (r.startContainer.ownerDocument ?? document).getSelection();
     sel?.removeAllRanges();
     sel?.addRange(r);
-    s.scrollTop += r.getBoundingClientRect().top - s.getBoundingClientRect().top - s.clientHeight / 3;
+    s.scrollTop += boxOf(r).top - s.getBoundingClientRect().top - s.clientHeight / 3;
   };
 
   const run = (a: DocAction) => {
     const s = scroller.current;
     if (!s) return;
+    // スクリプトを動かしている HTML: スクロールは中へ送る。中の文書に触れる操作(検索・目次・リンクヒントなど)は使えない
+    if (scripts) {
+      const send = (c: ScriptCommand) => sendScript(s, c);
+      switch (a.do) {
+        case 'scroll':
+          return send({ lines: a.lines * LINE });
+        case 'half':
+          return send({ by: a.dir / 2 });
+        case 'top':
+          return send({ to: 'top' });
+        case 'bottom':
+          return send({ to: 'bottom' });
+        case 'hints':
+        case 'search':
+        case 'match':
+        case 'heading':
+        case 'toc':
+        case 'side':
+          return onMessage(ja.scriptsNoOp);
+      }
+    }
     if (a.do === 'hints') return onStartHints(a.mode);
     switch (a.do) {
       case 'scroll':
@@ -491,10 +599,11 @@ export function DocumentWindow({
           if (r.bottom > box.top && r.top < box.bottom) el.scrollLeft += a.dir * COLUMN;
         }
         return void (s.scrollLeft += a.dir * COLUMN);
+      // 戻る・進むは、このウィンドウの中で移った文書の間だけ(前の画面の Home などへは戻らない)
       case 'back':
-        return nav.back();
+        return canBack ? nav.back() : onMessage(ja.docNoBack);
       case 'forward':
-        return nav.forward();
+        return canForward ? nav.forward() : onMessage(ja.docNoForward);
       case 'search':
         // 検索欄を出したまま抜けていたら、欄に戻る
         searchInput.current?.focus();
@@ -527,7 +636,29 @@ export function DocumentWindow({
       case 'copyPath':
         return copy(path);
       case 'scale':
-        return setScale((x) => (a.dir === 0 ? 2 : Math.min(SCALES.length - 1, Math.max(0, x + a.dir))));
+        return onZoom(docZoomStep(zoom, a.dir));
+      // スライドとしての表示と、ふつうの Markdown の表示を切り替える(21.5)
+      // 読み込む前は、スライド用かどうか分からないので何もしない
+      case 'deck':
+        if (!doc) return;
+        if (!slides) return onMessage(ja.notSlideDoc);
+        if (sectionDeck) return;
+        onDeck(!deckOn);
+        return onMessage(deckOn ? ja.deckOff : ja.deckOn);
+      // 描いた表示とソースの表示を切り替える(Markdown・HTML。21.6)
+      case 'source':
+        if (isImage || !hasSource(path)) return onMessage(ja.noSource);
+        if (sectionProp !== undefined && index === 0) return onMessage(ja.noSourceSection);
+        onSource(!sourceOn);
+        return onMessage(sourceOn ? ja.sourceOff : ja.sourceOn);
+      case 'scripts':
+        if (!isHtml) return onMessage(ja.noScripts);
+        setScriptsAt(scripts ? null : path);
+        return onMessage(scripts ? ja.scriptsOff : ja.scriptsOn);
+      case 'expand':
+        if (!doc) return;
+        if (!slides) return onMessage(ja.notSlideDoc);
+        return onExpand(path);
       case 'encoding': {
         // 手で選べる文字コードを順に切り替える(15.8)。UTF-16 などほかのものからは UTF-8 へ
         if (!doc) return;
@@ -554,6 +685,30 @@ export function DocumentWindow({
 
   /** 操作モードのキー(キャンバスから受け取る)。使ったら true */
   const onKey = useStable((k: KeyInfo, ctx: OpContext): boolean => {
+    // スライド: スクロール・リンクヒント・目次・検索は使わず、hjkl・矢印でページを送る(21.5)。+ - = は文字の大きさ。
+    // s でふつうの表示へ、E でキャンバスに広げる。キャンバスに広げたスライドのウィンドウは1ページだけなので送らない
+    if (deck) {
+      if (k.key === 's' || k.key === 'E' || k.key === 'c') {
+        if (ctx.lead) run({ do: k.key === 's' ? 'deck' : k.key === 'c' ? 'source' : 'expand' });
+        return true;
+      }
+      if (sectionDeck) {
+        if (k.key === '+' || k.key === '-' || k.key === '=') run({ do: 'scale', dir: k.key === '+' ? 1 : k.key === '-' ? -1 : 0 });
+        return k.key in docKeys || k.key === 'g' || k.key === 'h' || k.key === 'l';
+      }
+      const d = ({ h: -1, k: -1, ArrowLeft: -1, ArrowUp: -1, l: 1, j: 1, ArrowRight: 1, ArrowDown: 1 } as Record<string, number>)[k.key];
+      const to = d ? shownPage + d : k.key === 'g' ? 0 : k.key === 'G' ? pageCount - 1 : null;
+      if (to !== null) {
+        goSlide(to);
+        return true;
+      }
+      if (k.key === '+' || k.key === '-' || k.key === '=') {
+        run({ do: 'scale', dir: k.key === '+' ? 1 : k.key === '-' ? -1 : 0 });
+        return true;
+      }
+      if (isLeaveKey(k.key)) return false;
+      return k.key in docKeys;
+    }
     if (toc) {
       if (k.key === 'o' || k.key === 'Backspace' || isLeaveKey(k.key)) setToc(null);
       else if (k.key === 'j' || k.key === 'ArrowDown') setToc({ ...toc, index: Math.min(toc.items.length - 1, toc.index + 1) });
@@ -622,24 +777,47 @@ export function DocumentWindow({
     onOpRef.current(opWindow);
     return () => onOpRef.current(null);
   }, [opWindow]);
+  // スライドのページを、スライドモードで送れるように渡す(21.4)
+  const pageNow = useStable(() => shownPage);
+  const countNow = useStable(() => pageCount);
+  const pager = useMemo<Pager>(() => ({ count: countNow, page: pageNow, go: goSlide }), [countNow, pageNow, goSlide]);
+  const onPagerRef = useRef(onPager);
+  useLayoutEffect(() => {
+    onPagerRef.current = onPager;
+  });
+  const isDeck = deck !== null && sectionDeck === null;
+  useEffect(() => {
+    onPagerRef.current(isDeck ? pager : null);
+    return () => onPagerRef.current(null);
+  }, [isDeck, pager]);
+  const onSlidesRef = useRef(onSlides);
+  useLayoutEffect(() => {
+    onSlidesRef.current = onSlides;
+  });
+  const isSlides = slides !== null;
+  useEffect(() => {
+    onSlidesRef.current?.(isSlides);
+    return () => onSlidesRef.current?.(false);
+  }, [isSlides]);
 
-  const name = basename(path);
+  // キャンバスに広げたスライドのウィンドウは「slides.md 3枚目」
+  const name = section !== undefined ? ja.slideSection(basename(path), section + 1) : basename(path);
   const large = doc?.large ?? false;
   return (
     <WindowFrame
       {...frame}
       testId="document-window"
       name={name}
-      icon={isImage ? 'image' : 'article'}
+      icon={isImage ? 'image' : isText && !isHtmlPath(path) ? 'text' : 'article'}
     >
       <Popover.Root open={toc !== null} onOpenChange={(o) => !o && setToc(null)}>
         <Popover.Anchor asChild>
           <div
             ref={scroller}
-            className={`doc-scroll${isImage ? ' image' : ''}`}
+            className={`doc-scroll${isImage ? ' image' : ''}${deck ? ' slide' : ''}${scripts ? ' scripts' : ''}`}
             data-capture="dom"
             data-testid="doc-scroll"
-            style={{ ['--doc-scale' as string]: SCALES[scale] }}
+            style={{ ['--doc-scale' as string]: DOC_SCALES[scale] }}
             onScroll={(e) => scrolls.current.set(index, e.currentTarget.scrollTop)}
           >
             {isImage ? (
@@ -652,13 +830,47 @@ export function DocumentWindow({
               </div>
             ) : !doc ? (
               <div className="doc-message">{ja.loading}</div>
+            ) : deck ? (
+              <Suspense fallback={<div className="doc-message">{ja.loading}</div>}>
+                <SlideView
+                  deck={deck}
+                  page={sectionDeck ? 0 : shownPage}
+                  number={sectionDeck ? section! + 1 : undefined}
+                  path={path}
+                  root={root}
+                  externalImages={externalImages}
+                  zoom={DOC_SCALES[scale]!}
+                  onLink={follow}
+                />
+              </Suspense>
             ) : large ? (
               <div className="md-body" data-testid="doc-body">
                 <pre className="md-plain">{doc.text}</pre>
               </div>
+            ) : scripts ? (
+              <div className="md-body html-body scripts" data-testid="doc-body">
+                <ScriptHtmlFrame
+                  path={path}
+                  reload={reload}
+                  scale={DOC_SCALES[scale]!}
+                  onNotice={(n) => onMessage(n.kind === 'storage' ? ja.htmlStorage(n.name) : ja.htmlScriptError(n.message))}
+                />
+              </div>
+            ) : isHtml ? (
+              <div className="md-body html-body" data-testid="doc-body">
+                <HtmlFrame path={path} reload={reload} scale={DOC_SCALES[scale]!} onLink={follow} onDocument={setHtmlDoc} />
+              </div>
             ) : (
               <Suspense fallback={<div className="doc-message">{ja.loading}</div>}>
-                <MarkdownView text={doc.text} path={path} root={root} externalImages={externalImages} onLink={follow} onCopyCode={copyCode} />
+                <MarkdownView
+                  text={showSource ? textToMarkdown(path, doc.text, isHtmlPath(path) ? 'xml' : 'markdown') : isText ? textToMarkdown(path, doc.text) : doc.text}
+                  path={path}
+                  root={root}
+                  externalImages={externalImages}
+                  onLink={follow}
+                  onCopyCode={copyCode}
+                  className={isText || showSource ? 'text-doc' : undefined}
+                />
               </Suspense>
             )}
           </div>
@@ -730,10 +942,35 @@ export function DocumentWindow({
           }}
         />
       )}
+      {sectionDeck ? (
+        <footer className="doc-status deck" data-testid="doc-status">
+          <span className="doc-note" data-testid="slide-page">
+            {ja.pdfPage(section! + 1, sectionDeck.count)}
+          </span>
+        </footer>
+      ) : deck ? (
+        <footer className="doc-status deck" data-testid="doc-status">
+          <div className="doc-status-side" />
+          <div className="doc-nav">
+            <BarButton large icon="arrowBack" label={ja.slidePrev} disabled={shownPage === 0} onClick={() => goSlide(shownPage - 1)} />
+            <span className="doc-note" data-testid="slide-page">
+              {ja.pdfPage(shownPage + 1, pageCount)}
+            </span>
+            <BarButton large icon="arrowForward" label={ja.slideNext} disabled={shownPage >= pageCount - 1} onClick={() => goSlide(shownPage + 1)} />
+          </div>
+          <div className="doc-status-side end" />
+        </footer>
+      ) : (
       <footer className="doc-status" data-testid="doc-status">
+        {/* 戻る・進むはこのウィンドウの中で移った文書の間だけ(4.5)。押しやすいよう大きめにし、バーの左に置く */}
+        <div className="doc-nav">
+          <BarButton large icon="arrowBack" label={ja.docBack} disabled={!canBack} onClick={() => nav.back()} />
+          <BarButton large icon="arrowForward" label={ja.docForward} disabled={!canForward} onClick={() => nav.forward()} />
+        </div>
         <div className="doc-status-side">
           {deleted && <span className="doc-note error">{ja.docDeleted}</span>}
           {large && <span className="doc-note">{ja.docLarge}</span>}
+          {!large && isText && isPlainPath(path) && <span className="doc-note" data-testid="doc-plain">{ja.docPlain}</span>}
           {search && !search.editing && (
             <>
               <span className="doc-note">{ja.searchCount(search.index, search.count)}</span>
@@ -746,12 +983,14 @@ export function DocumentWindow({
             </>
           )}
         </div>
-        {/* 戻る・進むはブラウザの戻る・進むと同じ(4.5)。押しやすいよう、バーの中央に大きめに置く */}
-        <div className="doc-nav">
-          <BarButton large icon="arrowBack" label={ja.docBack} disabled={!navState.back} onClick={() => nav.back()} />
-          <BarButton large icon="arrowForward" label={ja.docForward} disabled={!navState.forward} onClick={() => nav.forward()} />
-        </div>
         <div className="doc-status-side end">
+          {!isImage && hasSource(path) && !(sectionProp !== undefined && index === 0) && (
+            <>
+              <BarButton icon="code" label={ja.docSource} pressed={showSource} onClick={() => run({ do: 'source' })} />
+              {isHtml && <BarButton icon="play" label={ja.docScripts} pressed={scripts} onClick={() => run({ do: 'scripts' })} />}
+              <span className="doc-divider" />
+            </>
+          )}
           {!isImage && (
             <>
               <BarButton icon="search" label={ja.docSearch} pressed={search?.editing ?? false} onClick={() => (search?.editing ? setSearch(null) : run({ do: 'search' }))} />
@@ -759,18 +998,24 @@ export function DocumentWindow({
               <span className="doc-divider" />
               <BarButton icon="textDecrease" label={ja.docSmaller} disabled={scale === 0} onClick={() => run({ do: 'scale', dir: -1 })} />
               <button type="button" className="text-button doc-scale" title={ja.docScaleReset} aria-label={ja.docScaleReset} onClick={() => run({ do: 'scale', dir: 0 })}>
-                {Math.round(SCALES[scale]! * 100)}%
+                {Math.round(DOC_SCALES[scale]! * 100)}%
               </button>
-              <BarButton icon="textIncrease" label={ja.docLarger} disabled={scale === SCALES.length - 1} onClick={() => run({ do: 'scale', dir: 1 })} />
+              <BarButton icon="textIncrease" label={ja.docLarger} disabled={scale === DOC_SCALES.length - 1} onClick={() => run({ do: 'scale', dir: 1 })} />
               {doc && <span className="doc-divider" />}
             </>
           )}
           {doc && (
             <>
-              <span className="doc-label">{ja.encoding}</span>
+              {/* 文字コードはアイコンのボタンにし、今のものは押したメニューと説明に出す(狭いウィンドウでもバーに収まるように) */}
               <DropdownMenu.Root>
-                <DropdownMenu.Trigger className="text-button doc-encoding" data-testid="doc-encoding" title={ja.encodingKey}>
-                  {ja.encodings[doc.encoding]}
+                <DropdownMenu.Trigger
+                  className="icon-button doc-bar-button doc-encoding"
+                  data-testid="doc-encoding"
+                  data-encoding={ja.encodings[doc.encoding]}
+                  title={ja.encodingNow(ja.encodings[doc.encoding])}
+                  aria-label={ja.encodingNow(ja.encodings[doc.encoding])}
+                >
+                  <Icon name="encoding" size={18} />
                 </DropdownMenu.Trigger>
                 <DropdownMenu.Portal>
                   <DropdownMenu.Content className="doc-menu" align="end" sideOffset={4}>
@@ -789,6 +1034,7 @@ export function DocumentWindow({
           )}
         </div>
       </footer>
+      )}
     </WindowFrame>
   );
 }
