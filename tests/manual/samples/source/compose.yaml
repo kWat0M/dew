@@ -1,0 +1,6 @@
+# YAML として色分けされる確認用
+services:
+  app:
+    build: .
+    ports:
+      - "8080:8080"

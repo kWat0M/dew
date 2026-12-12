@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>JS で動く HTML の確認(試験版)</title>
+<style>
+  body { font-family: sans-serif; margin: 24px; }
+  #chart rect { fill: #42a5f5; }
+  #chart rect:hover { fill: #1565c0; }
+  #tip { position: fixed; padding: 2px 8px; background: #333; color: #fff; border-radius: 4px; pointer-events: none; display: none; }
+  .filler p { color: #666; }
+</style>
+</head>
+<body>
+<h1>JS で動く HTML の確認(試験版)</h1>
+<p id="state">JS は止まっています(操作モードの <b>J</b> で動かします)。</p>
+<h2>数を数える</h2>
+<p><button id="inc">+1</button> <span id="count">0</span></p>
+<h2>JS で描くグラフ</h2>
+<p>棒にマウスを乗せると値が出ます。ボタンで拡大・縮小します。</p>
+<p><button id="zoomIn">拡大</button> <button id="zoomOut">縮小</button></p>
+<svg id="chart" width="480" height="200"></svg>
+<div id="tip"></div>
+<h2>保存は使えない</h2>
+<p><button id="save">localStorage に保存する</button>(dew の中では使えないと、dew の画面に知らせが出ます。dew は止まりません)</p>
+<p><button id="error">エラーを起こす</button>(最初の1つだけ、dew の画面に知らせが出ます)</p>
+<h2>ほかのサイトへのリンク</h2>
+<p><a href="https://example.com/">example.com</a>(ブラウザの新しいタブで開きます)</p>
+<div class="filler" id="filler"></div>
+<script>
+  document.getElementById('state').textContent = 'JS が動いています(J でもう一度押すと止まります。中を押したあとは Esc で dew のキーに戻ります)。';
+  let n = 0;
+  document.getElementById('inc').onclick = () => (document.getElementById('count').textContent = String(++n));
+  const data = [3, 7, 4, 9, 5, 2, 8];
+  const svg = document.getElementById('chart');
+  const tip = document.getElementById('tip');
+  let scale = 1;
+  function draw() {
+    svg.innerHTML = '';
+    data.forEach((v, i) => {
+      const r = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+      const h = v * 18 * scale;
+      r.setAttribute('x', String(10 + i * 64 * scale));
+      r.setAttribute('y', String(200 - h));
+      r.setAttribute('width', String(48 * scale));
+      r.setAttribute('height', String(h));
+      r.onmousemove = (e) => { tip.style.display = 'block'; tip.style.left = e.clientX + 12 + 'px'; tip.style.top = e.clientY + 12 + 'px'; tip.textContent = `${i + 1}番目: ${v}`; };
+      r.onmouseleave = () => (tip.style.display = 'none');
+      svg.appendChild(r);
+    });
+    svg.setAttribute('width', String(480 * scale));
+  }
+  document.getElementById('zoomIn').onclick = () => { scale = Math.min(2, scale + 0.25); draw(); };
+  document.getElementById('zoomOut').onclick = () => { scale = Math.max(0.5, scale - 0.25); draw(); };
+  draw();
+  document.getElementById('save').onclick = () => localStorage.setItem('dew-sample', '1');
+  document.getElementById('error').onclick = () => { throw new Error('見本のエラーです'); };
+  document.getElementById('filler').innerHTML = Array.from({ length: 40 }, (_, i) => `<p>スクロールの確認用の行 ${i + 1}(j / k・gg / G は中のページを動かします)</p>`).join('');
+</script>
+</body>
+</html>
