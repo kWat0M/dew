@@ -114,7 +114,7 @@ test('Markdown も c でソースを出し、スライド用 Markdown ではス�
   await expect(doc.locator('pre code')).toContainText('# 表紙');
 });
 
-// 試験版: J で HTML の JS を動かす。dew と別のオリジンで描き、使えない保存は知らせる。Esc で dew にキーが戻る(ADR 0045)
+// J で HTML の JS を動かす。dew と別のオリジンで描き、使えない保存は知らせる。Esc で dew にキーが戻る(ADR 0045)
 test('J で HTML の JS を動かし、localStorage は使えないと知らせ、Esc で dew に戻る', async ({ page, dew }) => {
   const filler = Array.from({ length: 80 }, (_, i) => `<p>行 ${i}</p>`).join('\n');
   writeFileSync(
@@ -135,7 +135,7 @@ test('J で HTML の JS を動かし、localStorage は使えないと知らせ�
   const frame = doc.locator('[data-testid="html-frame"]');
   const inner = doc.frameLocator('[data-testid="html-frame"]');
   await expect(inner.locator('#out')).toHaveText('止まっている');
-  await expect(page.locator('.canvas-hints')).toContainText('JS(試験版)');
+  await expect(page.locator('.canvas-hints')).toContainText('JS を動かす');
   await page.keyboard.press('J');
   await expect(page.getByRole('status')).toContainText('JS を動かします');
   await expect(frame).toHaveAttribute('data-scripts', 'true');

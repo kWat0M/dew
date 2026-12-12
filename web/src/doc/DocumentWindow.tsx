@@ -252,7 +252,7 @@ export function DocumentWindow({
   const isHtml = !isImage && !showSource && isHtmlPath(path);
   /** 描いた HTML の中の文書(検索・見出し・リンクヒントで使う) */
   const [htmlDoc, setHtmlDoc] = useState<Document | null>(null);
-  /** HTML のスクリプトを動かして描くか(試験版。ウィンドウの中だけで覚え、別の文書へ移ったら止める。ADR 0045) */
+  /** HTML のスクリプトを動かして描くか(ウィンドウの中だけで覚え、別の文書へ移ったら止める。ADR 0045) */
   const [scriptsAt, setScriptsAt] = useState<string | null>(null);
   const scripts = isHtml && scriptsAt === path;
   const htmlRoot = isHtml && !scripts ? htmlDoc : null;

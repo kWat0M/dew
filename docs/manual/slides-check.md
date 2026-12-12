@@ -21,7 +21,7 @@
 15. **列と行**: 画像を3つ開いて `w` `#`、列 3・行 1 で横に3つ並ぶか。空欄で自動に戻るか。グループを出しているときは、そのグループだけが変わるか
 16. **ソースコード**: `tests/manual/samples/source/` の `.py`・`.ts`・`.rs`・`.sh`・`Makefile`・`compose.yaml` を開き、言語ごとに色分けされるか。`Dockerfile`・`.dockerignore`・`.gitignore`・`CMakeLists.txt` は色なしで開き、下部のバーに「色分けに対応していない形式です」と出るか(`memo.txt` では出ないか)。暗いテーマでも読めるか。`.ts` の動画(あれば)は動画として開くか
 17. **HTML と Markdown のソース**: `tests/manual/samples/html/static.html` と、CSS や画像を相対パスで読む実際の HTML(テストのカバレッジのレポートなど)を開き、ブラウザで開いたときと同じように描かれるか(暗いテーマでも地の色が白いか)。`j` / `k`・`/` の検索・`+` / `-`・`f` のリンクヒントが効くか。中を押したあとも dew のキーが効くか。`c`(か下部のバーの `<>` のボタン)でソースの表示に切り替わり、もう一度で戻るか。Markdown でも同じか
-18. **HTML の JS(試験版)**: `tests/manual/samples/html/scripts.html` を開いて `J`(ボタン・グラフのホバーと拡大・localStorage・エラー・外部リンクの見本)。plotly などで書き出した実際の HTML でも `J`。グラフが出て、拡大・ホバーができるか。`j` / `k`・`+` / `-` が効くか。中を押したあと Esc で dew のキーに戻るか。localStorage を使うページで、dew が止まらずに知らせが出るか。`J` で止まるか
+18. **HTML の JS**: `tests/manual/samples/html/scripts.html` を開いて `J`(ボタン・グラフのホバーと拡大・localStorage・エラー・外部リンクの見本)。plotly などで書き出した実際の HTML でも `J`。グラフが出て、拡大・ホバーができるか。`j` / `k`・`+` / `-` が効くか。中を押したあと Esc で dew のキーに戻るか。localStorage を使うページで、dew が止まらずに知らせが出るか。`J` で止まるか
 19. **スライド用でない Markdown**: `tests/manual/samples/slides/not-slide.md` と、この手順書(`docs/manual/slides-check.md`)を開く。コードの中の `<!-- dew: slide -->` が文字のまま見え、操作モードの `s`・`E` で「スライド用の Markdown ではありません」と出て表示が変わらないか。ヒントの帯に `s/E` が出ないか(`slides.md` では出るか)
 20. **ヒントの帯の並び**: Home・キャンバスのノーマルモード・各ウィンドウ(動画・画像・比較・ライブ・Markdown・スライド・PDF・CSV)の操作モード・ウィンドウ操作モード・スクリーンショットモードで、帯が `?`・`Tab` → 移動 → 決定など → モードの操作(`Esc/q`・`w`・入力モード) → その他 の順か(そのモードで効かない `?`・`Tab` は出ない)
 21. **Firefox 系**: Zen などでも 2〜20 が同じように動くか(全画面と、PDF・HTML の描画)

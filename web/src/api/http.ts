@@ -51,7 +51,7 @@ const csvq = (path: string, o: CsvOptions) =>
 
 export const api = {
   info: () => getJson<Info>('/api/info'),
-  /** スクリプトを動かして HTML を描くときの鍵(試験版。21.6) */
+  /** スクリプトを動かして HTML を描くときの鍵(21.6) */
   scriptKey: () => getJson<ScriptKey>('/api/script-key'),
   /** 保存する前の合計(18.3) */
   downloadSize: (paths: string[]) => getJson<DownloadSize>(`/api/download/size?${paths.map(q).join('&')}`),
@@ -87,7 +87,7 @@ export const api = {
   mediaUrl: (path: string) => `/api/media?${q(path)}`,
   /** HTML を描くための原ファイル(21.6)。パスを URL の道筋にするので、HTML の中の相対パスも届く。v は読み直すたびに変える */
   rawUrl: (path: string, v = 0) => `/api/raw${path.split('/').map(encodeURIComponent).join('/')}?v=${v}`,
-  /** スクリプトを動かして描く HTML(試験版)。dew と別のオリジンで描くので、Cookie ではなく道筋の鍵で読む */
+  /** スクリプトを動かして描く HTML。dew と別のオリジンで描くので、Cookie ではなく道筋の鍵で読む */
   scriptUrl: (key: string, path: string, v = 0) => `/js/${key}${path.split('/').map(encodeURIComponent).join('/')}?v=${v}`,
   /** CSV(16.8): モード・列など。大規模モードで読み込み中なら ready が false */
   csvSchema: (path: string, o: CsvOptions) => getJson<CsvSchema>(`/api/csv/schema?${csvq(path, o)}`),

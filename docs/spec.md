@@ -900,7 +900,7 @@ dew/
 - [x] `dew: slide` の Markdown が、操作モードの `s` で 16:9 のページに分かれて描かれ、`![bg]`・`![w:]`・`paginate` が効く。操作モードでスクロールせず、`l` / `h` でページを送る。`marp: true` だけではスライドにならない
 - [x] `.txt`・`.log`・`.json`・`.yaml` がドキュメントウィンドウで開け、JSON は整形される。PDF が開け、`]` で次のページへ移り、下部のバーにページ番号が出る
 - [x] `.py`・`Makefile`・`.ts` が言語ごとに色分けされて開く。`.ts` は中身が MPEG-TS なら動画として扱う
-- [x] HTML の `J` で JavaScript が動き、`j` / `G` / `gg` のスクロールが中に届く。検索は使えないと知らせる。localStorage を使うと、dew は止まらずに使えないと知らせる。中を押したあと Esc で dew のキーに戻り、`J` で止まる(試験版)
+- [x] HTML の `J` で JavaScript が動き、`j` / `G` / `gg` のスクロールが中に届く。検索は使えないと知らせる。localStorage を使うと、dew は止まらずに使えないと知らせる。中を押したあと Esc で dew のキーに戻り、`J` で止まる
 - [x] HTML は描いて出し、相対パスの CSS が効き、スクリプトは動かない。`j` でスクロールし、検索は HTML の中も探し、中を押したあともキーが効き、中のリンクは dew で開く。Markdown・HTML とも `c` でソースの表示と切り替わり、セットに入る
 - [x] スライドモードで、数字 + `G` でその枚目へ、`gg` で最初へ、`G` で最後へ飛ぶ(2026-12-11 追加)
 - [x] ウィンドウ操作モードの表示は右下の小さな札だけで、キーはヒントの帯に出る
@@ -1402,7 +1402,7 @@ rehypePlugins: [
 | s | スライド用 Markdown(21.5)を、スライドとして表示 / ふつうの表示に切り替える。スライド用でなければ知らせるだけ(2026-12-11 追加) |
 | E | スライド用 Markdown をキャンバスに広げる(21.7。2026-12-11 追加) |
 | c | Markdown・HTML の、描いた表示とソースの表示(色分けしたコード)を切り替える(21.6。2026-12-11 追加) |
-| J | 描いている HTML の JavaScript を動かす / 止める(試験版。21.6。2026-12-11 追加) |
+| J | 描いている HTML の JavaScript を動かす / 止める(21.6。2026-12-11 追加) |
 | Esc / Ctrl+[ / q | 15.3 のとおり |
 
 **リンクヒントの細部**
@@ -1613,7 +1613,7 @@ dew のキャンバスで画像や文書を切り替えながら発表するた�
 - **テキスト**(ドキュメントウィンドウで開く): `.txt`・`.log`・`.json`・設定(`.yaml` `.yml` `.toml` `.ini` `.conf` `.cfg` `.env` と、名前が `.env` のファイル)。等幅の文字で、行を折り返して表示する。JSON は整形し(読めなければそのまま)、JSON・YAML・TOML・INI は色分けする。検索・文字の大きさ・文字コード・ファイルの更新への追従(15.4)は Markdown と同じ。5 MB を超えるものは整形・色分けをしない
 - **ソースコード**(ドキュメントウィンドウで開く。2026-12-11 追加): Markdown の色分け(rehype-highlight)にもともと入っている言語だけを色分けする。新しい依存は足さない。拡張子は Python(`.py` `.pyw` `.pyi`)・JavaScript(`.js` `.mjs` `.cjs` `.jsx`)・TypeScript(`.ts` `.tsx` `.mts` `.cts`)・Rust・C / C++(`.c` `.h` `.cpp` `.cc` `.cxx` `.hpp` `.hh` `.hxx`)・Go・Java・Kotlin・C#・Swift・Ruby・PHP・Perl・Lua・R・SQL・シェル(`.sh` `.bash` `.zsh`)・Makefile(`.mk` と名前が `Makefile` のもの)・CSS・SCSS・Less・HTML・XML・diff(`.diff` `.patch`)・GraphQL・Arduino(`.ino`)・VB.NET(`.vb`)・WebAssembly のテキスト(`.wat` `.wast`)。`.ts` は MPEG-TS の動画と拡張子が重なるので、サーバが先頭を読んで分ける(188 バイトごとのパケットの先頭が同期バイト 0x47 なら動画、そうでなければ TypeScript。読めなければ動画のまま)。色分けに入っていない形式のうち、よく見るもの(Dockerfile・Containerfile と `Dockerfile.*`・`.dockerfile`、`.dockerignore`・`.gitignore`・`.gitattributes`・`.npmignore`・`.prettierignore`、`CMakeLists.txt`・`.cmake`、PowerShell・バッチ・Haskell・Scala・Dart・Elixir・Zig・Julia・Fortran・Terraform / HCL・Protocol Buffers・Nix・Vue・Svelte・Groovy / Gradle・Clojure・Vim script・OCaml・Erlang)は、色分けせずに文字だけで開き、下部のバーに「色分けに対応していない形式です」と出す(2026-12-12)。`.txt`・`.log` はもともと色分けのないものなので出さない。`.gitconfig`・`.gitmodules`・`.editorconfig`・`.env.*` は INI として色分けする
 - **Markdown・HTML の描いた表示とソース**(2026-12-11 追加。ADR 0044): どちらもまず描いて出し、操作モードの `c` か下部のバーのボタンで、ソースの表示(色分けしたコード)と切り替える。どちらで出しているかはウィンドウのセットに `source` として入る。スライド用 Markdown をスライドとして出していても、ソースの表示が優先する(`c` で戻すとスライドに戻る)。キャンバスに広げたスライドのウィンドウ(21.7)はソースにしない。HTML は、パスを URL の道筋にした `GET /api/raw/<パス>` を、ドキュメントウィンドウの中の iframe に描く(HTML の中の相対パスの CSS・画像も届く)。スクリプトは動かさない(iframe の sandbox と、サーバの `Content-Security-Policy: sandbox allow-same-origin`。dew の API に触れさせないため)。同じオリジンのままにして、iframe の高さを中身に合わせ、スクロールはウィンドウの側で行う(`j` / `k`・検索・目次・見出し・リンクヒントが Markdown と同じく効く)。文字の大きさ(`+` / `-` / `=`)は枠ごと拡大して変える。中を押してフォーカスが移っても、キーは dew のキーとして効く。中のリンクは dew で開く(17.2 と同じ)。背景を決めていない HTML は、ブラウザで開いたときと同じ地の色で描く。ファイルが変わったら描き直す
-- **HTML の JavaScript を動かす**(試験版。2026-12-11 追加。ADR 0045): 描いている HTML で、操作モードの `J` か下部のバーのボタンを押すと、JavaScript を動かして描き直す(plotly などの対話的なグラフ・動きのあるレポート・数式・サーバーのいらないウェブアプリのため)。もう一度押すと止める。ウィンドウの中だけで覚え(セットには入れない)、別の文書へ移ったら止める。サーバーが要るウェブアプリは扱わない
+- **HTML の JavaScript を動かす**(2026-12-11 追加。2026-12-12 に試験版の扱いをやめた。ADR 0045): 描いている HTML で、操作モードの `J` か下部のバーのボタンを押すと、JavaScript を動かして描き直す(plotly などの対話的なグラフ・動きのあるレポート・数式・サーバーのいらないウェブアプリのため)。もう一度押すと止める。ウィンドウの中だけで覚え(セットには入れない)、別の文書へ移ったら止める。サーバーが要るウェブアプリは扱わない
   - dew の API に触れさせないよう、dew と別のオリジンで描く(iframe の sandbox は `allow-scripts` だけ)。別のオリジンには Cookie が届かないので、`GET /api/script-key` で得た鍵を道筋に入れた `GET /js/<鍵>/<パス>` で読む。鍵は起動ごとと、トークンを作り直したときに変える。鍵で読めるのは閲覧範囲の中のファイルだけ。応答には `Content-Security-Policy: sandbox allow-scripts`(直接開かれても別のオリジンにする)、`Referrer-Policy: no-referrer`(鍵の入った URL を外へ送らない)、`Access-Control-Allow-Origin: *`(モジュールや fetch で同じディレクトリのファイルを読めるように)を付ける
   - サーバは HTML の先頭に小さなスクリプトを入れる。localStorage・sessionStorage・IndexedDB は使えないので、使おうとしたら「dew の中では使えない」と Snackbar で知らせ、そのスクリプトにはエラーを返す(dew は止まらない)。スクリプトのエラーは、最初の1つを Snackbar で知らせる。dew からのスクロール(`j` / `k`・`d` / `u`・`gg` / `G`)と文字の大きさ(`+` / `-` / `=`)を受ける。中で Esc・`Ctrl+[` を押すとフォーカスを dew に戻す。ほかのサイトへのリンクはブラウザの新しいタブで開く
   - 中の文書には触れられないので、検索・目次・見出しへの移動・リンクヒント・横のスクロールは使えないと知らせる。中を押すとキーは HTML に届く(Esc で dew に戻る)

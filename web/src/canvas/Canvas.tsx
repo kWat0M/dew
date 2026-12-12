@@ -547,7 +547,7 @@ export function Canvas(p: Props) {
         own = lead.slide !== undefined ? H.slideSection : paged.has(lead.id) ? H.slideDoc : H.doc;
         // ソースに切り替えられるのは Markdown・HTML だけ(21.6)
         if (!hasSource(lead.path)) own = own.filter(([k]) => k !== 'c');
-        // JS を動かせるのは HTML だけ(試験版)
+        // JS を動かせるのは HTML だけ
         if (!isHtmlPath(lead.path)) own = own.filter(([k]) => k !== 'J');
         // スライドの表示と展開は、スライド用 Markdown だけ(21.5)
         if (!slideDocs.has(lead.id)) own = own.filter(([k]) => k !== 's/E');

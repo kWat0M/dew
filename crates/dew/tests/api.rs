@@ -129,7 +129,7 @@ fn raw_serves_files_by_path_without_scripts() {
     assert_eq!(a.get("/api/raw/etc/passwd").status(), 403);
 }
 
-/// スクリプトを動かす HTML(試験版。21.6): Cookie なしで、URL の鍵だけで読め、スクリプトを入れて別のオリジンにする
+/// スクリプトを動かす HTML(21.6): Cookie なしで、URL の鍵だけで読め、スクリプトを入れて別のオリジンにする
 #[test]
 fn script_html_is_served_by_key_in_its_own_origin() {
     let root = tempfile::tempdir().unwrap();

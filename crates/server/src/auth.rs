@@ -35,7 +35,7 @@ pub(crate) async fn require_token(
         )
             .into_response();
     }
-    // スクリプトを動かす HTML(試験版): 別のオリジンで描くので Cookie が届かない。URL の道筋の鍵で確かめる(ADR 0045)
+    // スクリプトを動かす HTML: 別のオリジンで描くので Cookie が届かない。URL の道筋の鍵で確かめる(ADR 0045)
     if let Some(rest) = req.uri().path().strip_prefix("/js/")
         && let Some((key, _)) = rest.split_once('/')
         && eq(key, &app.script_key())

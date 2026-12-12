@@ -95,7 +95,7 @@ pub struct Ready {
 pub(crate) struct App {
     /// `dew rotate-token` で動いている間にも変わる
     token: RwLock<String>,
-    /// スクリプトを動かして HTML を描くときの鍵(試験版。起動ごと・トークンの作り直しごとに変える。ADR 0045)
+    /// スクリプトを動かして HTML を描くときの鍵(起動ごと・トークンの作り直しごとに変える。ADR 0045)
     script_key: RwLock<String>,
     pub instance_id: String,
     pub root: PathBuf,
