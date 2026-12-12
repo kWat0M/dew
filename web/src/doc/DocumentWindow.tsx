@@ -19,7 +19,7 @@ import { useStable } from '../useStable';
 import type { HintMode, OpContext, OpWindow, Pager } from '../canvas/op';
 import { parseSlides, planSlides } from './slides';
 import { classifyLink, dirname, type Link } from './links';
-import { hasSource, isHtmlPath, isTextPath, textToMarkdown } from './text';
+import { hasSource, isHtmlPath, isPlainPath, isTextPath, textToMarkdown } from './text';
 import { HtmlFrame, ScriptHtmlFrame, sendScript, type ScriptCommand } from './HtmlFrame';
 import { DOC_SCALES, docScaleIndex, docZoomStep } from '../canvas/zoom';
 import './DocumentWindow.css';
@@ -970,6 +970,7 @@ export function DocumentWindow({
         <div className="doc-status-side">
           {deleted && <span className="doc-note error">{ja.docDeleted}</span>}
           {large && <span className="doc-note">{ja.docLarge}</span>}
+          {!large && isText && isPlainPath(path) && <span className="doc-note" data-testid="doc-plain">{ja.docPlain}</span>}
           {search && !search.editing && (
             <>
               <span className="doc-note">{ja.searchCount(search.index, search.count)}</span>

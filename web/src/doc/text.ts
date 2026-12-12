@@ -14,12 +14,34 @@ const LANG: Record<string, string> = {
   ino: 'arduino', vb: 'vbnet', wat: 'wasm', wast: 'wasm',
 };
 /** 拡張子のない名前で開くもの */
-const NAMES: Record<string, string> = { '.env': 'ini', Makefile: 'makefile', makefile: 'makefile', GNUmakefile: 'makefile' };
+const NAMES: Record<string, string> = {
+  '.env': 'ini', Makefile: 'makefile', makefile: 'makefile', GNUmakefile: 'makefile',
+  '.gitconfig': 'ini', '.gitmodules': 'ini', '.editorconfig': 'ini',
+};
 
-/** テキストとして開くファイルか(拡張子か、名前が .env・Makefile) */
+/**
+ * 色分けできない(rehype-highlight に入っていない)が、文字として開くもの。開いたウィンドウでその旨を知らせる。
+ * 一覧はサーバの media_kind と同じ
+ */
+const PLAIN_EXTS = new Set([
+  'dockerfile', 'cmake', 'ps1', 'psm1', 'bat', 'cmd', 'hs', 'scala', 'dart', 'ex', 'exs', 'zig', 'jl', 'f90', 'f95',
+  'tf', 'hcl', 'proto', 'nix', 'vue', 'svelte', 'groovy', 'gradle', 'clj', 'vim', 'ml', 'erl',
+]);
+const PLAIN_NAMES = new Set([
+  'Dockerfile', 'dockerfile', 'Containerfile', 'CMakeLists.txt',
+  '.dockerignore', '.gitignore', '.gitattributes', '.npmignore', '.prettierignore',
+]);
+
+/** 色分けできないが文字として開くものか(Dockerfile.dev のような名前も) */
+export function isPlainPath(path: string): boolean {
+  const name = basename(path);
+  return PLAIN_NAMES.has(name) || /^(Dockerfile|Containerfile)\..+/i.test(name) || PLAIN_EXTS.has(extOf(name));
+}
+
+/** テキストとして開くファイルか(拡張子か、名前が .env・Makefile・Dockerfile など) */
 export function isTextPath(path: string): boolean {
   const name = basename(path);
-  return name in NAMES || extOf(name) in LANG;
+  return name in NAMES || name.startsWith('.env.') || extOf(name) in LANG || isPlainPath(path);
 }
 
 /** 描いた表示とソースの表示を切り替えられるもの(Markdown・HTML。21.6) */
@@ -40,7 +62,8 @@ function extOf(name: string) {
 /** 色分けの言語(なければ空) */
 export function textLang(path: string): string {
   const name = basename(path);
-  return NAMES[name] ?? LANG[extOf(name)] ?? '';
+  if (isPlainPath(path)) return '';
+  return NAMES[name] ?? (name.startsWith('.env.') ? 'ini' : undefined) ?? LANG[extOf(name)] ?? '';
 }
 
 /** 本文を Markdown のコードブロックにする。JSON は整形する(読めなければそのまま)。Markdown のソースは lang で渡す */

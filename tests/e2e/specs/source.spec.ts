@@ -23,6 +23,25 @@ test('ソースコードは言語ごとに色分けし、動画でない .ts は
   }
 });
 
+// 色分けできない Dockerfile などは、文字だけで開いて知らせる。.txt はもともと色分けがないので知らせない
+test('Dockerfile などの色分けできないファイルも開き、色分けに対応していないと知らせる', async ({ page, dew }) => {
+  const t = join(dew.root, 'docker');
+  mkdirSync(t);
+  writeFileSync(join(t, 'Dockerfile'), 'FROM debian:bookworm\nRUN apt-get update\n');
+  writeFileSync(join(t, '.dockerignore'), 'node_modules\ntarget\n');
+  writeFileSync(join(t, 'memo.txt'), 'ただのメモ\n');
+  await start(page, dew);
+  await page.keyboard.press('Escape');
+  for (const [name, text, plain] of [['Dockerfile', 'FROM debian', true], ['.dockerignore', 'node_modules', true], ['memo.txt', 'ただのメモ', false]] as const) {
+    dew.run([join(t, name)]);
+    const win = page.locator('section.window').and(page.getByLabel(name, { exact: true }));
+    await expect(win.getByTestId('doc-body')).toContainText(text);
+    await expect(win.locator('pre code span[class^="hljs-"]')).toHaveCount(0);
+    await expect(win.getByTestId('doc-plain')).toHaveCount(plain ? 1 : 0);
+    if (plain) await expect(win.getByTestId('doc-plain')).toHaveText('色分けに対応していない形式です');
+  }
+});
+
 test('HTML は描いて出し(スクリプトは動かさない)、c でソースと切り替える', async ({ page, dew }) => {
   const site = join(dew.root, 'site');
   mkdirSync(site);

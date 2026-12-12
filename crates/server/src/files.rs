@@ -157,11 +157,33 @@ pub(crate) fn entry(path: &Path) -> Entry {
 /// 拡張子から種別を決める
 pub(crate) fn media_kind(name: &str) -> MediaKind {
     // 名前が .env のファイル(拡張子がない扱いになる)も設定として開く(21.6)
-    // Makefile もソースコードとして開く(21.6)
+    // Makefile もソースコードとして開く(21.6)。Dockerfile・.gitignore などは色分けせずに文字として開く
+    let file = Path::new(name)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("");
     if matches!(
-        Path::new(name).file_name().and_then(|n| n.to_str()),
-        Some(".env" | "Makefile" | "makefile" | "GNUmakefile")
-    ) {
+        file,
+        ".env"
+            | "Makefile"
+            | "makefile"
+            | "GNUmakefile"
+            | "Dockerfile"
+            | "dockerfile"
+            | "Containerfile"
+            | ".dockerignore"
+            | ".gitignore"
+            | ".gitattributes"
+            | ".gitmodules"
+            | ".gitconfig"
+            | ".editorconfig"
+            | ".npmignore"
+            | ".prettierignore"
+    ) || file.starts_with(".env.")
+        || file.starts_with("Dockerfile.")
+        || file.starts_with("dockerfile.")
+        || file.starts_with("Containerfile.")
+    {
         return MediaKind::Text;
     }
     let ext = Path::new(name)
@@ -187,6 +209,10 @@ pub(crate) fn media_kind(name: &str) -> MediaKind {
         | "kts" | "cs" | "swift" | "rb" | "php" | "pl" | "pm" | "lua" | "r" | "sql" | "sh"
         | "bash" | "zsh" | "mk" | "css" | "scss" | "less" | "html" | "htm" | "xml" | "diff"
         | "patch" | "graphql" | "gql" | "ino" | "vb" | "wat" | "wast" => MediaKind::Text,
+        // 色分けできないが、文字として開くもの(21.6)
+        "dockerfile" | "cmake" | "ps1" | "psm1" | "bat" | "cmd" | "hs" | "scala" | "dart"
+        | "ex" | "exs" | "zig" | "jl" | "f90" | "f95" | "tf" | "hcl" | "proto" | "nix" | "vue"
+        | "svelte" | "groovy" | "gradle" | "clj" | "vim" | "ml" | "erl" => MediaKind::Text,
         "pdf" => MediaKind::Pdf,
         _ => MediaKind::Other,
     }
@@ -322,7 +348,21 @@ mod tests {
         assert_eq!(media_kind("main.py"), MediaKind::Text);
         assert_eq!(media_kind("lib.RS"), MediaKind::Text);
         assert_eq!(media_kind("App.tsx"), MediaKind::Text);
-        assert_eq!(media_kind("Dockerfile"), MediaKind::Other);
+        // 色分けできないものも文字として開く
+        for name in [
+            "Dockerfile",
+            "/w/Dockerfile.dev",
+            "Containerfile",
+            "x.dockerfile",
+            ".dockerignore",
+            "/w/.gitignore",
+            "CMakeLists.txt",
+            "m.cmake",
+            "/w/.env.local",
+        ] {
+            assert_eq!(media_kind(name), MediaKind::Text, "{name}");
+        }
+        assert_eq!(media_kind("a.bin"), MediaKind::Other);
         assert_eq!(media_kind("README.MD"), MediaKind::Markdown);
         assert_eq!(media_kind("run.log"), MediaKind::Text);
         assert_eq!(media_kind("dew-canvas.json"), MediaKind::Text);
