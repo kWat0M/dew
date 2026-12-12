@@ -49,7 +49,7 @@ describe('ヒントの帯に主なキーが載っている', () => {
     ['選択中の一覧', selectionBindings, ja.selectionHints],
     ['キャンバス', normal, ja.canvasHints.normal],
     // 操作モードの帯はウィンドウの種類と状態で出し分けるので、全部の組を合わせて調べる
-    ['操作モード(動画)', playKeys, [...ja.canvasHints.video, ...ja.canvasHints.opCommon]],
+    ['操作モード(動画)', playKeys, ja.canvasHints.video],
     ['操作モード(比較)', compareKeys, [...ja.canvasHints.compare, ...ja.canvasHints.compareVideo]],
     ['操作モード(画像)', imageKeys, ja.canvasHints.image],
     ['操作モード(ライブ)', liveKeys, [...ja.canvasHints.rewind, ...ja.canvasHints.live]],

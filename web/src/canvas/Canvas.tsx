@@ -539,7 +539,7 @@ export function Canvas(p: Props) {
         break;
       case 'csv': own = H.csv; break;
       case 'pdf': own = H.pdf; break;
-      case 'compare': own = lead.members!.some((m) => m.media === 'video') ? [...H.compare, ...H.compareVideo] : H.compare; break;
+      case 'compare': own = lead.members!.some((m) => m.media === 'video') ? H.compareVideo : H.compare; break;
       case 'image': own = H.image; break;
       case 'video': own = H.video; break;
       case 'live':
@@ -547,7 +547,7 @@ export function Canvas(p: Props) {
         if (lead.live!.recording) own = own.map(([k, l]) => [k, k === 'R' ? ja.hintRecordStop : l]);
         break;
     }
-    return [...own, ...H.opCommon];
+    return own;
   };
   // 操作モードのウィンドウが閉じたら外す。フォーカスが操作モードの外へ移ったら抜ける。ライブが終わったら入力モードを抜ける
   const opAlive = opIds.filter((id) => ws.some((w) => w.id === id));
