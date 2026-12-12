@@ -34,6 +34,14 @@ describe('スライド用 Markdown(21.5)', () => {
     expect(parseSlides('# a\n\n---\n\n<!-- dew: slide -->')).toBeNull();
     expect(parseSlides('<!-- slide -->\n# a')).toBeNull();
   });
+  it('コードの中に書いた印は、書き方の説明なので読まない(コードの中の印も消さない)', () => {
+    expect(parseSlides('# 確認\n\n先頭に `<!-- dew: slide; paginate -->` と書く\n\n---\n\n# b')).toBeNull();
+    expect(parseSlides('```md\n<!-- dew: slide -->\n```\n\n---\n\n# b')).toBeNull();
+    const d = parseSlides('<!-- dew: slide -->\n\n印は `<!-- dew: slide -->` と書く\n\n```\n<!-- dew: paginate -->\n```')!;
+    expect(d.paginate).toBe(false);
+    expect(d.pages[0]!.body).toContain('`<!-- dew: slide -->`');
+    expect(d.pages[0]!.body).toContain('```\n<!-- dew: paginate -->\n```');
+  });
 });
 
 describe('キャンバスに広げるページ(21.7)', () => {

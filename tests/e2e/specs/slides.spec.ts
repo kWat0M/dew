@@ -367,9 +367,10 @@ test('dew: slide の Markdown を s でスライドにし、h / l で送る', as
 });
 
 // 21.5: <!-- dew: slide --> の印(HTML のコメントなので、ふつうの Markdown の表示には出ない)。印がなければ s は知らせるだけ
+// コードの中に書いた印(書き方の説明)は印として読まない。スライド用でなければ、ヒントの帯にスライドの表示と展開を出さない
 test('<!-- dew: slide --> の印でもスライドになり、印がなければ s は知らせる', async ({ page, dew }) => {
   writeFileSync(join(dew.root, 'c.md'), ['<!-- dew: slide; paginate -->', '', '# 1枚目', '', '---', '', '# 2枚目'].join('\n'));
-  writeFileSync(join(dew.root, 'plain.md'), '# ふつう\n\n---\n\n本文\n');
+  writeFileSync(join(dew.root, 'plain.md'), '# ふつう\n\n先頭に `<!-- dew: slide -->` と書くとスライドになる\n\n---\n\n本文\n');
   await start(page, dew);
   await page.keyboard.press('Escape');
   dew.run([join(dew.root, 'c.md')]);
@@ -380,8 +381,11 @@ test('<!-- dew: slide --> の印でもスライドになり、印がなければ
   await expect(doc.getByTestId('slide-page')).toHaveText('1 / 2');
   await expect(doc.getByTestId('slide-number')).toHaveText('1');
   dew.run([join(dew.root, 'plain.md')]);
-  await expect(win(page, 'plain.md').getByTestId('doc-body')).toContainText('ふつう');
+  await expect(win(page, 'plain.md').getByTestId('doc-body')).toContainText('<!-- dew: slide -->');
+  await expect(page.locator('.canvas-hints')).toContainText('ソース / 描画');
+  await expect(page.locator('.canvas-hints')).not.toContainText('スライド表示');
   await page.keyboard.press('s');
+  await expect(win(page, 'plain.md').getByTestId('slide-frame')).toHaveCount(0);
   await expect(page.getByRole('status')).toContainText('スライド用の Markdown ではありません');
   await page.keyboard.press('E');
   await expect(page.getByRole('status')).toContainText('スライド用の Markdown ではありません');

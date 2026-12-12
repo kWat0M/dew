@@ -26,13 +26,58 @@ export function directiveWords(content: string): string[][] {
     .filter((d) => d.length > 0);
 }
 
-/** 文章の中の dew の指示をすべて読む */
-function directivesIn(text: string): string[][] {
-  return [...text.matchAll(DIRECTIVE)].flatMap((m) => directiveWords(m[1]!));
+/**
+ * 文章をコード(コードブロックとインラインコード)とそれ以外に分ける。コードの中に書いた指示は、
+ * 書き方の説明などとして見せるものなので、dew の指示として読まない
+ */
+function splitCode(text: string): { code: boolean; s: string }[] {
+  const out: { code: boolean; s: string }[] = [];
+  const push = (code: boolean, s: string) => s && out.push({ code, s });
+  let plain: string[] = [];
+  let block: string[] = [];
+  let fence: string | null = null;
+  const flushPlain = () => {
+    const t = plain.join('');
+    plain = [];
+    let at = 0;
+    for (const m of t.matchAll(/(?<!`)(`+)(?!`)[\s\S]*?(?<!`)\1(?!`)/g)) {
+      push(false, t.slice(at, m.index));
+      push(true, m[0]);
+      at = m.index + m[0].length;
+    }
+    push(false, t.slice(at));
+  };
+  for (const line of text.split(/(?<=\n)/)) {
+    const open = /^\s*(`{3,}|~{3,})/.exec(line);
+    if (fence === null && open) {
+      flushPlain();
+      fence = open[1]![0]!;
+      block = [line];
+    } else if (fence !== null) {
+      block.push(line);
+      if (open && open[1]![0] === fence) {
+        push(true, block.join(''));
+        fence = null;
+      }
+    } else plain.push(line);
+  }
+  if (fence !== null) push(true, block.join(''));
+  flushPlain();
+  return out;
 }
 
-/** dew の指示のコメントを除く */
-const stripDirectives = (text: string) => text.replace(DIRECTIVE, '');
+/** 文章の中の dew の指示をすべて読む(コードの中は除く) */
+function directivesIn(text: string): string[][] {
+  return splitCode(text)
+    .filter((x) => !x.code)
+    .flatMap((x) => [...x.s.matchAll(DIRECTIVE)].flatMap((m) => directiveWords(m[1]!)));
+}
+
+/** dew の指示のコメントを除く(コードの中はそのまま) */
+const stripDirectives = (text: string) =>
+  splitCode(text)
+    .map((x) => (x.code ? x.s : x.s.replace(DIRECTIVE, '')))
+    .join('');
 
 /** 本文を `---` だけの行でページに分ける(コードブロックの中は分けない) */
 function splitPages(body: string): string[] {

@@ -497,6 +497,19 @@ export function Canvas(p: Props) {
   const leadKind = lead ? kindOf(lead) : null;
   /** リンクヒント(ドキュメント。操作モードの全ウィンドウのリンクにまとめて文字を割り当てる。17.4) */
   const [docHints, setDocHints] = useState<{ mode: HintMode; typed: string; owner: Map<string, number> } | null>(null);
+  /** スライド用 Markdown のウィンドウ(ヒントの帯の出し分けに使う) */
+  const [slideDocs, setSlideDocs] = useState<Set<number>>(new Set());
+  const onSlides = useCallback(
+    (id: number, on: boolean) =>
+      setSlideDocs((s) => {
+        if (s.has(id) === on) return s;
+        const n = new Set(s);
+        if (on) n.add(id);
+        else n.delete(id);
+        return n;
+      }),
+    [],
+  );
   /** 巻き戻し中のライブウィンドウ(ヒントの帯の出し分けに使う) */
   const [rewinding, setRewinding] = useState<Set<number>>(new Set());
   const onRewind = useCallback(
@@ -536,6 +549,8 @@ export function Canvas(p: Props) {
         if (!hasSource(lead.path)) own = own.filter(([k]) => k !== 'c');
         // JS を動かせるのは HTML だけ(試験版)
         if (!isHtmlPath(lead.path)) own = own.filter(([k]) => k !== 'J');
+        // スライドの表示と展開は、スライド用 Markdown だけ(21.5)
+        if (!slideDocs.has(lead.id)) own = own.filter(([k]) => k !== 's/E');
         break;
       case 'csv': own = H.csv; break;
       case 'pdf': own = H.pdf; break;
@@ -1942,6 +1957,7 @@ export function Canvas(p: Props) {
                 onOpenDir={p.onOpenDir}
                 onMessage={p.onMessage}
                 onPager={(x) => onPager(w.id, x)}
+                onSlides={(on) => onSlides(w.id, on)}
                 zoom={w.zoom}
                 onZoom={(z) => p.onZoom(w.id, z)}
                 section={w.slide}

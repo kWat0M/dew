@@ -190,6 +190,8 @@ type Props = FrameProps & {
   onMessage: (m: string) => void;
   /** スライド用 Markdown のページ(21.5)。スライドでなければ null */
   onPager: (p: Pager | null) => void;
+  /** スライド用 Markdown か(スライドの表示・展開のキーをヒントの帯に出すかに使う) */
+  onSlides?: (on: boolean) => void;
   /** 文字の大きさ(17.3。ウィンドウの表示倍率としてセットに入れる。21.2)と、変えたとき */
   zoom?: number;
   onZoom: (zoom: number) => void;
@@ -223,6 +225,7 @@ export function DocumentWindow({
   onOpenDir,
   onMessage,
   onPager,
+  onSlides,
   zoom,
   onZoom,
   section: sectionProp,
@@ -787,6 +790,15 @@ export function DocumentWindow({
     onPagerRef.current(isDeck ? pager : null);
     return () => onPagerRef.current(null);
   }, [isDeck, pager]);
+  const onSlidesRef = useRef(onSlides);
+  useLayoutEffect(() => {
+    onSlidesRef.current = onSlides;
+  });
+  const isSlides = slides !== null;
+  useEffect(() => {
+    onSlidesRef.current?.(isSlides);
+    return () => onSlidesRef.current?.(false);
+  }, [isSlides]);
 
   // キャンバスに広げたスライドのウィンドウは「slides.md 3枚目」
   const name = section !== undefined ? ja.slideSection(basename(path), section + 1) : basename(path);
