@@ -1,5 +1,5 @@
 // キャンバス上のウィンドウの枠: タイトルバー(選択、番号、名前、コピー・最小化・最大化・閉じる)、ドラッグ、大きさの変更。
-// 幅の狭い画面のタイトルバーは、最小化・下部のバーの表示の切り替え・閉じるだけにする(18.2)。
+// 幅の狭い画面のタイトルバーは、下部のバーの表示の切り替え・最小化・閉じるだけにする(18.2)。
 // 1ファイルのウィンドウと比較ウィンドウで共通。名前をダブルクリックすると、その場で名前を変えられる(20.1)
 import type { ReactNode, Ref } from 'react';
 import { ja } from '../i18n/ja';
@@ -21,6 +21,8 @@ export type FrameProps = {
   onRenameChange: (value: string) => void;
   /** 名前の入力を終えた(commit なら確定、でなければ取り消し) */
   onRenameEnd: (commit: boolean) => void;
+  /** ファイルの出す名前。キャンバスに同じファイル名のものがあれば、違う階層まで親のディレクトリを付ける */
+  nameOf: (path: string) => string;
   /** 中身全体を画像としてコピーする(20.3) */
   onCopy: () => void;
   rect: Rect;
@@ -163,9 +165,6 @@ export function WindowFrame({ sectionRef, ...p }: Props) {
           {p.titleButtons}
           {compact ? (
             <>
-              <button type="button" className="icon-button small" title={ja.minimize} aria-label={ja.minimize} onClick={p.onMinimize}>
-                <Icon name="minimize" size={18} />
-              </button>
               <button
                 type="button"
                 className="icon-button small"
@@ -175,6 +174,9 @@ export function WindowFrame({ sectionRef, ...p }: Props) {
                 onClick={p.onToggleBars}
               >
                 <Icon name={p.barsHidden ? 'barShow' : 'barHide'} size={18} />
+              </button>
+              <button type="button" className="icon-button small" title={ja.minimize} aria-label={ja.minimize} onClick={p.onMinimize}>
+                <Icon name="minimize" size={18} />
               </button>
             </>
           ) : (

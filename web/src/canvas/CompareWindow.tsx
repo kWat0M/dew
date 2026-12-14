@@ -5,7 +5,6 @@ import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, u
 import { api } from '../api/http';
 import type { MediaKind } from '../protocol/MediaKind';
 import type { Probe } from '../protocol/Probe';
-import { distinctNames } from '../format';
 import { ja } from '../i18n/ja';
 import { frameAt, frameFrom, seekTimeFor } from './frames';
 import type { Rect } from './layout';
@@ -292,8 +291,8 @@ export function CompareWindow({ api: apiRef, onHasAudio, id, initialMode, onMode
     window.addEventListener('pointerup', up);
   };
 
-  // ファイル名が同じなら、違う階層まで親を付けて見分けられるようにする
-  const names = distinctNames(p.members.map((m) => m.path));
+  // ファイル名が同じなら、違う階層まで親を付けて見分けられるようにする(キャンバスのほかのウィンドウとも)
+  const names = p.members.map((m) => p.nameOf(m.path));
   return (
     <WindowFrame {...p} testId="compare-window" name={ja.compareTitle(names)} icon="compare" sectionRef={win}>
       <div className="cmp-toolbar">

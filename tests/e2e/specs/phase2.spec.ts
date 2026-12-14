@@ -155,3 +155,21 @@ test('同じ名前のファイルを比べると、親のディレクトリ付�
   await expect(win.locator('.cmp-label')).toHaveText(['run1/out/img.png', 'run2/out/img.png']);
   await expect(win.getByTestId('window-title')).toContainText('比較: run1/out/img.png / run2/out/img.png');
 });
+
+// 比較に限らず、キャンバスに同じファイル名のものがあれば、親のディレクトリ付きの名前で出す
+test('キャンバスに同じ名前のファイルを開くと、親のディレクトリ付きの名前で出す', async ({ page, dew }) => {
+  for (const run of ['run1', 'run2']) {
+    mkdirSync(join(dew.root, run), { recursive: true });
+    cpSync(join(dew.root, 'image.png'), join(dew.root, run, 'img.png'));
+  }
+  await start(page, dew);
+  dew.run([join(dew.root, 'run1', 'img.png')]);
+  const tabs = page.getByTestId('taskbar').getByRole('tab');
+  await expect(tabs).toHaveText(['1img.png']);
+  dew.run([join(dew.root, 'run2', 'img.png')]);
+  await expect(tabs).toHaveText(['1run1/img.png', '2run2/img.png']);
+  await expect(page.getByTestId('player-window').getByTestId('window-title')).toHaveText([/run1\/img\.png/, /run2\/img\.png/]);
+  // 片方を閉じれば、ファイル名だけに戻る
+  await page.getByTestId('player-window').first().getByRole('button', { name: '閉じる' }).click();
+  await expect(tabs).toHaveText(['1img.png']);
+});

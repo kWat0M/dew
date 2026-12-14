@@ -814,7 +814,7 @@ export function DocumentWindow({
   }, [isSlides]);
 
   // キャンバスに広げたスライドのウィンドウは「slides.md 3枚目」
-  const name = section !== undefined ? ja.slideSection(basename(path), section + 1) : basename(path);
+  const name = section !== undefined ? ja.slideSection(frame.nameOf(path), section + 1) : frame.nameOf(path);
   const large = doc?.large ?? false;
   return (
     <WindowFrame

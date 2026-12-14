@@ -2,7 +2,6 @@
 import { useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react';
 import type { MediaKind } from '../protocol/MediaKind';
 import type { Probe } from '../protocol/Probe';
-import { basename } from '../format';
 import { ja } from '../i18n/ja';
 import { frameAt, frameFrom, seekTimeFor } from './frames';
 import { ImageView, type ImageApi } from './ImageView';
@@ -179,7 +178,7 @@ export function PlayerWindow({ api: apiRef, zoom: imageZoom, onZoom, ...p }: Pro
     },
   }), [probe, seek, togglePlay, seekBy, stepFrame, setSpeed, timed]);
 
-  const name = basename(p.path);
+  const name = p.nameOf(p.path);
   const dpr = window.devicePixelRatio || 1;
   // 等倍表示は Windows の表示倍率を打ち消して、ディスプレイの1画素に合わせる(7.9)
   const actualSize = (w: number, h: number) => (zoom === 'actual' ? { width: w / dpr, height: h / dpr } : undefined);

@@ -209,6 +209,8 @@ test.describe('幅の狭い画面', () => {
     const title = win('a.md').getByTestId('window-title');
     await expect(title.getByRole('button', { name: 'ウィンドウ全体を画像としてコピー' })).toHaveCount(0);
     await expect(title.getByRole('button', { name: '最小化' })).toBeVisible();
+    // 右詰めで 下部のバー → 最小化 → 閉じる の順
+    expect(await title.getByRole('button').evaluateAll((els) => els.map((e) => e.getAttribute('aria-label')))).toEqual(['下部のバー', '最小化', '閉じる']);
     // 下部のバーは 戻る・進む・その他 の1段。ほかのボタンはその他のメニューの中
     const status = win('a.md').getByTestId('doc-status');
     await expect(win('a.md').locator('.doc-nav')).toBeVisible();

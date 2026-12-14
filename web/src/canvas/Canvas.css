@@ -894,8 +894,16 @@
 }
 
 .canvas.compact .global-mute {
+  justify-content: center;
   height: 48px;
   min-width: 48px;
+  padding: 0;
+  /* 右のボタンの並び(.toolbar。ボタンの間を空けない)と同じ間隔にする(上部のバーの gap 4px を打ち消す) */
+  margin-right: -4px;
+}
+
+.canvas.compact .global-mute.labeled {
+  padding: 0 16px 0 12px;
 }
 
 /* タブは縮めずに横へスクロールし、長い名前は省く(押せる幅を残す) */
