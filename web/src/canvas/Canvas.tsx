@@ -4,7 +4,7 @@ import type { CommandDef } from '../commands';
 import { HintBar } from '../ui/HintBar';
 import { Toolbar, type ToolbarActions } from '../ui/Toolbar';
 import type { MediaKind } from '../protocol/MediaKind';
-import { basename } from '../format';
+import { basename, distinctNames } from '../format';
 import { ja } from '../i18n/ja';
 import { Icon } from '../icons';
 import { isLeaveKey, KeySequence } from '../keys';
@@ -66,7 +66,7 @@ export type Win = {
 /** 名前を付けていないときの名前(ライブはアプリのウィンドウ名、比較はファイル名を並べたもの) */
 export function defaultName(w: Win): string {
   if (w.live) return w.live.title || ja.liveUntitled;
-  if (w.members) return ja.compareTitle(w.members.map((m) => basename(m.path)));
+  if (w.members) return ja.compareTitle(distinctNames(w.members.map((m) => m.path)));
   return w.slide !== undefined ? ja.slideSection(basename(w.path), w.slide + 1) : basename(w.path);
 }
 

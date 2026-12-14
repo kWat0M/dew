@@ -5,7 +5,7 @@ import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, u
 import { api } from '../api/http';
 import type { MediaKind } from '../protocol/MediaKind';
 import type { Probe } from '../protocol/Probe';
-import { basename } from '../format';
+import { distinctNames } from '../format';
 import { ja } from '../i18n/ja';
 import { frameAt, frameFrom, seekTimeFor } from './frames';
 import type { Rect } from './layout';
@@ -50,6 +50,8 @@ function MemberMedia(p: {
   clip: number | null;
   /** ファイル名のラベルを出すか(並べる表示だけ) */
   label: boolean;
+  /** 出す名前(同じファイル名なら親のディレクトリ付き) */
+  name: string;
   muted: boolean;
   volume: number;
   onVideo: (index: number, v: HTMLVideoElement | null) => void;
@@ -90,7 +92,7 @@ function MemberMedia(p: {
       ) : (
         <img src={api.mediaUrl(p.member.path)} alt="" draggable={false} onLoad={(e) => p.onSize(e.currentTarget.naturalWidth / e.currentTarget.naturalHeight)} />
       )}
-      {p.label && <span className="cmp-label">{basename(p.member.path)}</span>}
+      {p.label && <span className="cmp-label">{p.name}</span>}
     </div>
   );
 }
@@ -290,7 +292,8 @@ export function CompareWindow({ api: apiRef, onHasAudio, id, initialMode, onMode
     window.addEventListener('pointerup', up);
   };
 
-  const names = p.members.map((m) => basename(m.path));
+  // ファイル名が同じなら、違う階層まで親を付けて見分けられるようにする
+  const names = distinctNames(p.members.map((m) => m.path));
   return (
     <WindowFrame {...p} testId="compare-window" name={ja.compareTitle(names)} icon="compare" sectionRef={win}>
       <div className="cmp-toolbar">
@@ -312,6 +315,7 @@ export function CompareWindow({ api: apiRef, onHasAudio, id, initialMode, onMode
             blend={mode === 'diff' && i === 1}
             clip={mode === 'slider' && i === 1 ? split : null}
             label={mode === 'side'}
+            name={names[i]!}
             muted={i !== 0 || muted || !p.audible}
             volume={volume}
             index={i}
