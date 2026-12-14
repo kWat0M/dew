@@ -898,6 +898,23 @@
   min-width: 48px;
 }
 
+/* タブは縮めずに横へスクロールし、長い名前は省く(押せる幅を残す) */
+.canvas.compact .chips .chip.assist {
+  flex: none;
+  max-width: 160px;
+}
+
+.canvas.compact .chip-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* タイトルバーで下部のバーを隠したウィンドウ(再生コントロール・文書のボタンなど) */
+.window.bars-hidden footer {
+  display: none;
+}
+
 /* スライドモード(21.4): 上部のバー・ヒントの帯・タブバーと、ウィンドウのタイトルバー・下部のバー・枠を隠し、中身だけを出す */
 .canvas.slide-mode .canvas-bar,
 .canvas.slide-mode .canvas-hints,

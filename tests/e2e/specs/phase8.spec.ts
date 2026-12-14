@@ -200,9 +200,37 @@ test.describe('幅の狭い画面', () => {
     await touchSized(page, '.canvas-bar');
     await touchSized(page, '.window.focused .window-title');
     await touchSized(page, '.window.focused .doc-status');
-    // 戻る・進むは出さず、下部のバーは1段
-    await expect(win('a.md').locator('.doc-nav')).toBeHidden();
-    expect((await win('a.md').getByTestId('doc-status').boundingBox())!.height).toBeLessThan(60);
+    // 上部のバー: スライドモードとスクリーンショットは出さず、タブを押せる幅を残す
+    const bar = page.locator('.canvas-bar');
+    await expect(bar.getByRole('button', { name: 'スライドモード' })).toHaveCount(0);
+    await expect(bar.getByRole('button', { name: 'スクリーンショット' })).toHaveCount(0);
+    for (const tab of await page.getByTestId('taskbar').getByRole('tab').all()) expect((await tab.boundingBox())!.width).toBeGreaterThanOrEqual(48);
+    // タイトルバー: コピーはなく、最小化と下部のバーの切り替えがある
+    const title = win('a.md').getByTestId('window-title');
+    await expect(title.getByRole('button', { name: 'ウィンドウ全体を画像としてコピー' })).toHaveCount(0);
+    await expect(title.getByRole('button', { name: '最小化' })).toBeVisible();
+    // 下部のバーは 戻る・進む・その他 の1段。ほかのボタンはその他のメニューの中
+    const status = win('a.md').getByTestId('doc-status');
+    await expect(win('a.md').locator('.doc-nav')).toBeVisible();
+    expect((await status.boundingBox())!.height).toBeLessThan(60);
+    await expect(status.getByRole('button')).toHaveCount(3);
+    await status.getByTestId('doc-more').tap();
+    const menu = page.getByRole('menu');
+    for (const item of ['ソース / 描いた表示(Markdown・HTML)', 'ページ内を検索', '目次', '文字を小さく', '文字を大きく']) await expect(menu.getByRole('menuitem', { name: item })).toBeVisible();
+    await expect(menu.getByRole('menuitemradio', { name: 'UTF-8' })).toBeVisible();
+    await menu.getByRole('menuitem', { name: '文字を大きく' }).tap();
+    await expect(menu).toBeVisible();
+    await expect(menu.getByRole('menuitem', { name: /文字の大きさを元に戻す/ })).toContainText('115%');
+    await page.keyboard.press('Escape');
+    await status.getByTestId('doc-more').tap();
+    await page.getByRole('menu').getByRole('menuitem', { name: '目次' }).tap();
+    await expect(page.getByTestId('doc-toc')).toBeVisible();
+    await win('a.md').getByTestId('doc-body').tap();
+    // 下部のバーを隠す・出す
+    await title.getByRole('button', { name: '下部のバー' }).tap();
+    await expect(status).toBeHidden();
+    await title.getByRole('button', { name: '下部のバー' }).tap();
+    await expect(status).toBeVisible();
 
     // タブで切り替える(フォーカス中のタブを押しても最小化しない)
     const tabs = page.getByTestId('taskbar').getByRole('tab');
@@ -210,6 +238,12 @@ test.describe('幅の狭い画面', () => {
     await expect(win('all.md')).toBeVisible();
     await expect(win('a.md')).toBeHidden();
     await tabs.filter({ hasText: 'all.md' }).tap();
+    await expect(win('all.md')).toBeVisible();
+    await tabs.filter({ hasText: 'a.md' }).tap();
+    await expect(win('a.md')).toBeVisible();
+    // 最小化すると、ほかのウィンドウを出す。タブで戻せる
+    await title.getByRole('button', { name: '最小化' }).tap();
+    await expect(win('a.md')).toBeHidden();
     await expect(win('all.md')).toBeVisible();
     await tabs.filter({ hasText: 'a.md' }).tap();
     await expect(win('a.md')).toBeVisible();

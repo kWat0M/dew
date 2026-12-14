@@ -497,6 +497,15 @@ export function Canvas(p: Props) {
   const leadKind = lead ? kindOf(lead) : null;
   /** リンクヒント(ドキュメント。操作モードの全ウィンドウのリンクにまとめて文字を割り当てる。17.4) */
   const [docHints, setDocHints] = useState<{ mode: HintMode; typed: string; owner: Map<string, number> } | null>(null);
+  /** 下部のバーを隠しているウィンドウ(幅の狭い画面のタイトルバーで切り替える。18.2) */
+  const [barsHidden, setBarsHidden] = useState<Set<number>>(new Set());
+  const toggleBars = (id: number) =>
+    setBarsHidden((s) => {
+      const n = new Set(s);
+      if (n.has(id)) n.delete(id);
+      else n.add(id);
+      return n;
+    });
   /** スライド用 Markdown のウィンドウ(ヒントの帯の出し分けに使う) */
   const [slideDocs, setSlideDocs] = useState<Set<number>>(new Set());
   const onSlides = useCallback(
@@ -1742,8 +1751,13 @@ export function Canvas(p: Props) {
   // ウィンドウ)を並べる。番号はそれぞれの並びで振る(21.2)。幅の狭い画面はウィンドウを並べ、タブで切り替える(18.2)
   const curPage = fullView ? pages[currentPage()] : undefined;
   const tabs = fullView ? pages : ws;
+  // 幅の狭い画面では、出しているウィンドウのタブが見えるよう、タブバーを横にスクロールする(18.2)
+  const taskbarRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (compact) taskbarRef.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [compact, p.focused, ws.length]);
   const taskbar = (
-        <div className={`chips ${tabbar}`} role="tablist" aria-label={ja.taskbar} data-testid="taskbar">
+        <div ref={taskbarRef} className={`chips ${tabbar}`} role="tablist" aria-label={ja.taskbar} data-testid="taskbar">
           {tabs.map((w, i) => {
             const now = fullView ? w === curPage : w.id === p.focused;
             const onClick = () => {
@@ -1775,7 +1789,7 @@ export function Canvas(p: Props) {
               >
                 <span className="chip-number">{i + 1}</span>
                 {w.group && <Icon name="group" size={16} />}
-                {w.group ? groupName(w) : w.title || defaultName(w)}
+                <span className="chip-name">{w.group ? groupName(w) : w.title || defaultName(w)}</span>
                 {!fullView && grouped.has(w.id) && (
                   <span className="chip-group-mark" title={ja.inGroup} aria-label={ja.inGroup}>
                     <Icon name="group" size={14} />
@@ -1829,6 +1843,8 @@ export function Canvas(p: Props) {
         <Toolbar
           {...p.toolbar}
           lead={
+            // 幅の狭い画面では、タブを押せる幅を残すため、スライドモードとスクリーンショットは出さない(18.2)
+            !compact && (
             <>
             <button type="button" className="icon-button" title={ja.slideKey} aria-label={ja.slide} onClick={startSlide}>
               <Icon name="slideshow" />
@@ -1837,6 +1853,7 @@ export function Canvas(p: Props) {
               <Icon name="camera" />
             </button>
             </>
+            )
           }
         />
       </header>
@@ -1857,6 +1874,8 @@ export function Canvas(p: Props) {
             onRenameChange: (value: string) => setRenaming({ id: w.id, value }),
             onRenameEnd: endRename,
             onCopy: () => copyWindow(w.id),
+            barsHidden: compact && barsHidden.has(w.id),
+            onToggleBars: () => toggleBars(w.id),
             number: i + 1,
             rect: compact ? full : (rectOf.get(w.id) ?? full),
             focused: w.id === p.focused,
