@@ -1,8 +1,9 @@
 // フェーズ2の受け入れ基準(docs/spec.md 11章): 比較・画像
+import { cpSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { type Locator, type Page } from '@playwright/test';
 import { PNG } from 'pngjs';
-import { copyP2, expect, open, pick, pixelOf, start, test } from '../lib/dew';
+import { copyP2, current, expect, open, pick, pixelOf, start, test } from '../lib/dew';
 
 /** 要素の中の相対位置(0–1)の画素の色を、画面のスクリーンショットから読む */
 async function colorAt(page: Page, el: Locator, fx: number, fy: number) {
@@ -128,4 +129,47 @@ test('比較ウィンドウも全体のミュートに従い、解除すると1�
   await page.getByTestId('global-mute').click();
   // 音を出すのは1つ目だけ(2つ目は重ならないようミュートのまま)
   await expect.poll(() => win.locator('video').evaluateAll((vs: HTMLVideoElement[]) => vs.map((v) => v.muted))).toEqual([false, true]);
+});
+
+// ファイル名が同じものを比べるときは、違う階層まで親のディレクトリを付けて見分けられるようにする
+test('同じ名前のファイルを比べると、親のディレクトリ付きの名前で出す', async ({ page, dew }) => {
+  for (const run of ['run1', 'run2']) {
+    mkdirSync(join(dew.root, run, 'out'), { recursive: true });
+    cpSync(join(dew.root, 'image.png'), join(dew.root, run, 'out', 'img.png'));
+  }
+  await start(page, dew);
+  for (const run of ['run1', 'run2']) {
+    for (const dir of [run, 'out']) {
+      await current(page).getByRole('option', { name: dir, exact: true }).click();
+      await page.keyboard.press('l');
+      await expect(current(page).getByRole('option', { name: dir === run ? 'out' : 'img.png', exact: true })).toBeVisible();
+    }
+    await pick(page, ['img.png']);
+    await page.keyboard.press('h');
+    await expect(current(page).getByRole('option', { name: 'out', exact: true })).toBeVisible();
+    await page.keyboard.press('h');
+    await expect(current(page).getByRole('option', { name: 'run2', exact: true })).toBeVisible();
+  }
+  await page.keyboard.press('c');
+  const win = page.getByTestId('compare-window');
+  await expect(win.locator('.cmp-label')).toHaveText(['run1/out/img.png', 'run2/out/img.png']);
+  await expect(win.getByTestId('window-title')).toContainText('比較: run1/out/img.png / run2/out/img.png');
+});
+
+// 比較に限らず、キャンバスに同じファイル名のものがあれば、親のディレクトリ付きの名前で出す
+test('キャンバスに同じ名前のファイルを開くと、親のディレクトリ付きの名前で出す', async ({ page, dew }) => {
+  for (const run of ['run1', 'run2']) {
+    mkdirSync(join(dew.root, run), { recursive: true });
+    cpSync(join(dew.root, 'image.png'), join(dew.root, run, 'img.png'));
+  }
+  await start(page, dew);
+  dew.run([join(dew.root, 'run1', 'img.png')]);
+  const tabs = page.getByTestId('taskbar').getByRole('tab');
+  await expect(tabs).toHaveText(['1img.png']);
+  dew.run([join(dew.root, 'run2', 'img.png')]);
+  await expect(tabs).toHaveText(['1run1/img.png', '2run2/img.png']);
+  await expect(page.getByTestId('player-window').getByTestId('window-title')).toHaveText([/run1\/img\.png/, /run2\/img\.png/]);
+  // 片方を閉じれば、ファイル名だけに戻る
+  await page.getByTestId('player-window').first().getByRole('button', { name: '閉じる' }).click();
+  await expect(tabs).toHaveText(['1img.png']);
 });

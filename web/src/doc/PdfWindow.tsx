@@ -2,7 +2,6 @@
 import { lazy, Suspense } from 'react';
 import type { OpWindow, Pager } from '../canvas/op';
 import { WindowFrame, type FrameProps } from '../canvas/WindowFrame';
-import { basename } from '../format';
 import { ja } from '../i18n/ja';
 
 const PdfView = lazy(() => import('./PdfView'));
@@ -20,7 +19,7 @@ type Props = FrameProps & {
 
 export function PdfWindow({ path, slide, onOp, onPager, zoom, onZoom, ...frame }: Props) {
   return (
-    <WindowFrame {...frame} testId="pdf-window" name={basename(path)} icon="pdf">
+    <WindowFrame {...frame} testId="pdf-window" name={frame.nameOf(path)} icon="pdf">
       <Suspense fallback={<div className="doc-message">{ja.loading}</div>}>
         <PdfView path={path} slide={slide} zoom={zoom ?? 1} onZoom={onZoom} onOp={onOp} onPager={onPager} />
       </Suspense>

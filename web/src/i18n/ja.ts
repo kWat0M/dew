@@ -96,6 +96,12 @@ export const ja = {
   historyEmpty: 'まだ開いたファイルがありません',
   select: '選択',
   minimize: '最小化',
+  /** 幅の狭い画面のタイトルバーの、下部のバーの表示の切り替え(18.2) */
+  barsToggle: '下部のバー',
+  barsHide: '下部のバーを隠す',
+  barsShow: '下部のバーを出す',
+  /** 幅の狭い画面の文書の下部のバーの、ほかのボタンをまとめたメニュー(18.2) */
+  docMore: 'その他',
   maximize: '最大化',
   restore: '元に戻す',
   windowMode: 'ウィンドウ操作モード',

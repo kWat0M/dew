@@ -4,7 +4,7 @@ import type { CommandDef } from '../commands';
 import { HintBar } from '../ui/HintBar';
 import { Toolbar, type ToolbarActions } from '../ui/Toolbar';
 import type { MediaKind } from '../protocol/MediaKind';
-import { basename } from '../format';
+import { basename, distinctNames } from '../format';
 import { ja } from '../i18n/ja';
 import { Icon } from '../icons';
 import { isLeaveKey, KeySequence } from '../keys';
@@ -63,11 +63,22 @@ export type Win = {
   grid?: Grid;
 };
 
-/** 名前を付けていないときの名前(ライブはアプリのウィンドウ名、比較はファイル名を並べたもの) */
-export function defaultName(w: Win): string {
+/**
+ * 名前を付けていないときの名前(ライブはアプリのウィンドウ名、比較はファイル名を並べたもの)。
+ * nameOf はファイルの出す名前(キャンバスに同じファイル名のものがあれば親のディレクトリ付き)
+ */
+export function defaultName(w: Win, nameOf: (path: string) => string = basename): string {
   if (w.live) return w.live.title || ja.liveUntitled;
-  if (w.members) return ja.compareTitle(w.members.map((m) => basename(m.path)));
-  return w.slide !== undefined ? ja.slideSection(basename(w.path), w.slide + 1) : basename(w.path);
+  if (w.members) return ja.compareTitle(w.members.map((m) => nameOf(m.path)));
+  return w.slide !== undefined ? ja.slideSection(nameOf(w.path), w.slide + 1) : nameOf(w.path);
+}
+
+/** キャンバスに開いているファイルの出す名前。ファイル名が同じものは、違う階層まで親のディレクトリを付ける */
+function fileNames(ws: Win[]): (path: string) => string {
+  const paths = [...new Set(ws.flatMap((w) => (w.live ? [] : w.members ? w.members.map((m) => m.path) : [w.path])))];
+  const shown = distinctNames(paths);
+  const names = new Map(paths.map((path, i) => [path, shown[i]!]));
+  return (path) => names.get(path) ?? basename(path);
 }
 
 /** 再生のキー(操作モードのウィンドウ、なければ選択中かフォーカス中のウィンドウに効く) */
@@ -421,6 +432,7 @@ export function Canvas(p: Props) {
   /** タスクバーの並び(ウィンドウとグループ。21.3)と、ウィンドウだけのもの */
   const items = p.windows;
   const ws = items.filter((w) => !w.group);
+  const fileName = fileNames(ws);
   const groups = items.filter((w) => w.group);
   const grouped = new Set(groups.flatMap((g) => g.group!));
   /** ページ(21.2): グループに入っていないウィンドウとグループ。並びはタスクバーのとおり */
@@ -497,6 +509,15 @@ export function Canvas(p: Props) {
   const leadKind = lead ? kindOf(lead) : null;
   /** リンクヒント(ドキュメント。操作モードの全ウィンドウのリンクにまとめて文字を割り当てる。17.4) */
   const [docHints, setDocHints] = useState<{ mode: HintMode; typed: string; owner: Map<string, number> } | null>(null);
+  /** 下部のバーを隠しているウィンドウ(幅の狭い画面のタイトルバーで切り替える。18.2) */
+  const [barsHidden, setBarsHidden] = useState<Set<number>>(new Set());
+  const toggleBars = (id: number) =>
+    setBarsHidden((s) => {
+      const n = new Set(s);
+      if (n.has(id)) n.delete(id);
+      else n.add(id);
+      return n;
+    });
   /** スライド用 Markdown のウィンドウ(ヒントの帯の出し分けに使う) */
   const [slideDocs, setSlideDocs] = useState<Set<number>>(new Set());
   const onSlides = useCallback(
@@ -937,7 +958,7 @@ export function Canvas(p: Props) {
     }
   };
   /** グループの名前(付けていなければウィンドウの名前をつないだもの) */
-  const groupName = (g: Win) => g.title || g.group!.map((id) => ws.find((w) => w.id === id)).filter((w): w is Win => !!w).map((w) => w.title || defaultName(w)).join(' + ');
+  const groupName = (g: Win) => g.title || g.group!.map((id) => ws.find((w) => w.id === id)).filter((w): w is Win => !!w).map((w) => w.title || defaultName(w, fileName)).join(' + ');
   /** グループの名前を変えている間の入力 */
   const [groupRename, setGroupRename] = useState<{ id: number; value: string } | null>(null);
   /**
@@ -1126,7 +1147,7 @@ export function Canvas(p: Props) {
         setSelected(new Set());
         setMaximized(null);
         setStage(id);
-        const names = members.map((m) => ws.find((w) => w.id === m)).filter((w): w is Win => !!w).map((w) => w.title || defaultName(w));
+        const names = members.map((m) => ws.find((w) => w.id === m)).filter((w): w is Win => !!w).map((w) => w.title || defaultName(w, fileName));
         return p.onMessage(ja.groupMade(names.join(' + ')));
       }
       case 'ungroup':
@@ -1194,7 +1215,7 @@ export function Canvas(p: Props) {
     exitOp();
     if (minimized.has(id)) focus(id);
     else p.onFocus(id);
-    setRenaming({ id, value: w.title ?? defaultName(w) });
+    setRenaming({ id, value: w.title ?? defaultName(w, fileName) });
   };
   const endRename = (commit: boolean) => {
     const r = renamingRef.current;
@@ -1202,7 +1223,7 @@ export function Canvas(p: Props) {
     setRenaming(null);
     const w = ws.find((x) => x.id === r.id);
     // 元の名前と同じなら付けない(元の名前に戻す)
-    if (commit && w) p.onRename(w.id, r.value.trim() === defaultName(w) ? '' : r.value.trim());
+    if (commit && w) p.onRename(w.id, r.value.trim() === defaultName(w, fileName) ? '' : r.value.trim());
   };
 
   // ---- 画像にする(20.3) ----
@@ -1255,7 +1276,7 @@ export function Canvas(p: Props) {
   };
   const nameOf = (id: number | null) => {
     const w = ws.find((x) => x.id === id);
-    return w ? w.title || defaultName(w) : 'dew-canvas';
+    return w ? w.title || defaultName(w, fileName) : 'dew-canvas';
   };
   /** y・タイトルバーのコピー: ウィンドウ全体をコピーする */
   const copyWindow = (id: number) => void deliver(capture('whole', id), nameOf(id), false);
@@ -1742,8 +1763,13 @@ export function Canvas(p: Props) {
   // ウィンドウ)を並べる。番号はそれぞれの並びで振る(21.2)。幅の狭い画面はウィンドウを並べ、タブで切り替える(18.2)
   const curPage = fullView ? pages[currentPage()] : undefined;
   const tabs = fullView ? pages : ws;
+  // 幅の狭い画面では、出しているウィンドウのタブが見えるよう、タブバーを横にスクロールする(18.2)
+  const taskbarRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (compact) taskbarRef.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [compact, p.focused, ws.length]);
   const taskbar = (
-        <div className={`chips ${tabbar}`} role="tablist" aria-label={ja.taskbar} data-testid="taskbar">
+        <div ref={taskbarRef} className={`chips ${tabbar}`} role="tablist" aria-label={ja.taskbar} data-testid="taskbar">
           {tabs.map((w, i) => {
             const now = fullView ? w === curPage : w.id === p.focused;
             const onClick = () => {
@@ -1775,7 +1801,7 @@ export function Canvas(p: Props) {
               >
                 <span className="chip-number">{i + 1}</span>
                 {w.group && <Icon name="group" size={16} />}
-                {w.group ? groupName(w) : w.title || defaultName(w)}
+                <span className="chip-name">{w.group ? groupName(w) : w.title || defaultName(w, fileName)}</span>
                 {!fullView && grouped.has(w.id) && (
                   <span className="chip-group-mark" title={ja.inGroup} aria-label={ja.inGroup}>
                     <Icon name="group" size={14} />
@@ -1829,6 +1855,8 @@ export function Canvas(p: Props) {
         <Toolbar
           {...p.toolbar}
           lead={
+            // 幅の狭い画面では、タブを押せる幅を残すため、スライドモードとスクリーンショットは出さない(18.2)
+            !compact && (
             <>
             <button type="button" className="icon-button" title={ja.slideKey} aria-label={ja.slide} onClick={startSlide}>
               <Icon name="slideshow" />
@@ -1837,6 +1865,7 @@ export function Canvas(p: Props) {
               <Icon name="camera" />
             </button>
             </>
+            )
           }
         />
       </header>
@@ -1857,6 +1886,9 @@ export function Canvas(p: Props) {
             onRenameChange: (value: string) => setRenaming({ id: w.id, value }),
             onRenameEnd: endRename,
             onCopy: () => copyWindow(w.id),
+            nameOf: fileName,
+            barsHidden: compact && barsHidden.has(w.id),
+            onToggleBars: () => toggleBars(w.id),
             number: i + 1,
             rect: compact ? full : (rectOf.get(w.id) ?? full),
             focused: w.id === p.focused,

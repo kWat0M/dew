@@ -1,4 +1,5 @@
 // キャンバス上のウィンドウの枠: タイトルバー(選択、番号、名前、コピー・最小化・最大化・閉じる)、ドラッグ、大きさの変更。
+// 幅の狭い画面のタイトルバーは、下部のバーの表示の切り替え・最小化・閉じるだけにする(18.2)。
 // 1ファイルのウィンドウと比較ウィンドウで共通。名前をダブルクリックすると、その場で名前を変えられる(20.1)
 import type { ReactNode, Ref } from 'react';
 import { ja } from '../i18n/ja';
@@ -20,6 +21,8 @@ export type FrameProps = {
   onRenameChange: (value: string) => void;
   /** 名前の入力を終えた(commit なら確定、でなければ取り消し) */
   onRenameEnd: (commit: boolean) => void;
+  /** ファイルの出す名前。キャンバスに同じファイル名のものがあれば、違う階層まで親のディレクトリを付ける */
+  nameOf: (path: string) => string;
   /** 中身全体を画像としてコピーする(20.3) */
   onCopy: () => void;
   rect: Rect;
@@ -43,6 +46,9 @@ export type FrameProps = {
   onToggleSelect: () => void;
   onMinimize: () => void;
   onToggleMaximize: () => void;
+  /** 下部のバー(再生コントロール・文書のボタンなど)を隠しているか。幅の狭い画面のタイトルバーで切り替える */
+  barsHidden: boolean;
+  onToggleBars: () => void;
   /** タイル配置でタイトルバーのドラッグを始めた(並べ替えはキャンバスが行う) */
   onReorderStart: (e: React.PointerEvent) => void;
   onMove: (dx: number, dy: number) => void;
@@ -89,7 +95,7 @@ export function WindowFrame({ sectionRef, ...p }: Props) {
   return (
     <section
       ref={sectionRef}
-      className={`window${p.focused ? ' focused' : ''}${p.opMode ? ' op-mode' : ''}${p.selected ? ' selected' : ''}${p.maximized ? ' maximized' : ''}${p.dropTarget ? ' drop-target' : ''}`}
+      className={`window${p.barsHidden ? ' bars-hidden' : ''}${p.focused ? ' focused' : ''}${p.opMode ? ' op-mode' : ''}${p.selected ? ' selected' : ''}${p.maximized ? ' maximized' : ''}${p.dropTarget ? ' drop-target' : ''}`}
       style={{ left: p.rect.x, top: p.rect.y, width: p.rect.w, height: p.rect.h }}
       hidden={p.minimized}
       data-testid={p.testId}
@@ -151,11 +157,29 @@ export function WindowFrame({ sectionRef, ...p }: Props) {
           </>
         )}
         <span className="title-controls" onPointerDown={stop} onDoubleClick={stop}>
-          <button type="button" className="icon-button small" title={ja.copyWindowKey} aria-label={ja.copyWindow} onClick={p.onCopy}>
-            <Icon name="copy" size={18} />
-          </button>
-          {p.titleButtons}
           {!compact && (
+            <button type="button" className="icon-button small" title={ja.copyWindowKey} aria-label={ja.copyWindow} onClick={p.onCopy}>
+              <Icon name="copy" size={18} />
+            </button>
+          )}
+          {p.titleButtons}
+          {compact ? (
+            <>
+              <button
+                type="button"
+                className="icon-button small"
+                title={p.barsHidden ? ja.barsShow : ja.barsHide}
+                aria-label={ja.barsToggle}
+                aria-pressed={!p.barsHidden}
+                onClick={p.onToggleBars}
+              >
+                <Icon name={p.barsHidden ? 'barShow' : 'barHide'} size={18} />
+              </button>
+              <button type="button" className="icon-button small" title={ja.minimize} aria-label={ja.minimize} onClick={p.onMinimize}>
+                <Icon name="minimize" size={18} />
+              </button>
+            </>
+          ) : (
             <>
               <button type="button" className="icon-button small" title={ja.minimize} aria-label={ja.minimize} onClick={p.onMinimize}>
                 <Icon name="minimize" size={18} />

@@ -15,6 +15,7 @@ import { nav, useNavState } from '../nav';
 import type { MediaKind } from '../protocol/MediaKind';
 import type { TextDoc } from '../protocol/TextDoc';
 import type { TextEncoding } from '../protocol/TextEncoding';
+import { useCompact } from '../useCompact';
 import { useStable } from '../useStable';
 import type { HintMode, OpContext, OpWindow, Pager } from '../canvas/op';
 import { parseSlides, planSlides } from './slides';
@@ -162,6 +163,16 @@ function BarButton({
   );
 }
 
+/** 幅の狭い画面の、その他のメニューの項目。pressed なら、選んでいる印を付ける */
+function MenuItem({ icon, label, onSelect, disabled, pressed }: { icon: IconName; label: string; onSelect: (e: Event) => void; disabled?: boolean; pressed?: boolean }) {
+  return (
+    <DropdownMenu.Item className={`menu-item doc-menu-item${pressed ? ' pressed' : ''}`} disabled={disabled} onSelect={onSelect} aria-pressed={pressed}>
+      <Icon name={icon} size={20} />
+      {label}
+    </DropdownMenu.Item>
+  );
+}
+
 type Props = FrameProps & {
   id: number;
   /** 開いた文書(ウィンドウ内で移動すると onNavigate で知らせる) */
@@ -288,6 +299,8 @@ export function DocumentWindow({
   const searchInput = useRef<HTMLInputElement>(null);
   /** 下部のバーの目次のボタン(押したときに、目次の外を押したとみなして閉じ、すぐ開き直さないように) */
   const tocButton = useRef<HTMLButtonElement>(null);
+  /** 幅の狭い画面では、下部のバーを 戻る・進む・その他 の1段にし、ほかはその他のメニューに入れる(18.2) */
+  const compact = useCompact();
   /** 描画し直したあとに戻すスクロール位置と、開く見出し */
   const pending = useRef<{ scroll?: number; hash?: string } | null>(null);
 
@@ -801,7 +814,7 @@ export function DocumentWindow({
   }, [isSlides]);
 
   // キャンバスに広げたスライドのウィンドウは「slides.md 3枚目」
-  const name = section !== undefined ? ja.slideSection(basename(path), section + 1) : basename(path);
+  const name = section !== undefined ? ja.slideSection(frame.nameOf(path), section + 1) : frame.nameOf(path);
   const large = doc?.large ?? false;
   return (
     <WindowFrame
@@ -983,6 +996,60 @@ export function DocumentWindow({
             </>
           )}
         </div>
+        {compact ? (
+          <div className="doc-status-side end">
+            <DropdownMenu.Root>
+              <DropdownMenu.Trigger className="icon-button doc-bar-button" data-testid="doc-more" title={ja.docMore} aria-label={ja.docMore}>
+                <Icon name="more" size={20} />
+              </DropdownMenu.Trigger>
+              <DropdownMenu.Portal>
+                <DropdownMenu.Content
+                  className="doc-menu doc-more-menu"
+                  align="end"
+                  side="top"
+                  sideOffset={4}
+                  // 閉じたときにボタンへフォーカスを戻さない(戻すと、メニューから開いた目次がすぐ閉じる)
+                  onCloseAutoFocus={(e) => e.preventDefault()}
+                >
+                  {!isImage && hasSource(path) && !(sectionProp !== undefined && index === 0) && (
+                    <>
+                      <MenuItem icon="code" label={ja.docOps.source} pressed={showSource} onSelect={() => run({ do: 'source' })} />
+                      {isHtml && <MenuItem icon="play" label={ja.docOps.scripts} pressed={scripts} onSelect={() => run({ do: 'scripts' })} />}
+                      <DropdownMenu.Separator className="doc-menu-separator" />
+                    </>
+                  )}
+                  {!isImage && (
+                    <>
+                      <MenuItem icon="search" label={ja.docOps.search} onSelect={() => run({ do: 'search' })} />
+                      <MenuItem icon="toc" label={ja.docOps.toc} onSelect={() => run({ do: 'toc' })} />
+                      <DropdownMenu.Separator className="doc-menu-separator" />
+                      <MenuItem icon="textDecrease" label={ja.docOps.smaller} disabled={scale === 0} onSelect={(e) => (e.preventDefault(), run({ do: 'scale', dir: -1 }))} />
+                      <MenuItem icon="textIncrease" label={ja.docOps.larger} disabled={scale === DOC_SCALES.length - 1} onSelect={(e) => (e.preventDefault(), run({ do: 'scale', dir: 1 }))} />
+                      <DropdownMenu.Item className="menu-item doc-menu-item" onSelect={(e) => (e.preventDefault(), run({ do: 'scale', dir: 0 }))}>
+                        <span className="doc-menu-icon-space" />
+                        {ja.docOps.resetScale}({Math.round(DOC_SCALES[scale]! * 100)}%)
+                      </DropdownMenu.Item>
+                    </>
+                  )}
+                  {doc && (
+                    <>
+                      <DropdownMenu.Separator className="doc-menu-separator" />
+                      <DropdownMenu.Label className="doc-menu-label">{ja.encoding}</DropdownMenu.Label>
+                      <DropdownMenu.RadioGroup value={doc.encoding} onValueChange={(v) => setEncodings((m) => ({ ...m, [path]: v as TextEncoding }))}>
+                        {CHOICES.map((c) => (
+                          <DropdownMenu.RadioItem key={c} value={c} className="menu-item doc-menu-item">
+                            {ja.encodings[c]}
+                            {c === doc.detected && ` (${ja.detected})`}
+                          </DropdownMenu.RadioItem>
+                        ))}
+                      </DropdownMenu.RadioGroup>
+                    </>
+                  )}
+                </DropdownMenu.Content>
+              </DropdownMenu.Portal>
+            </DropdownMenu.Root>
+          </div>
+        ) : (
         <div className="doc-status-side end">
           {!isImage && hasSource(path) && !(sectionProp !== undefined && index === 0) && (
             <>
@@ -1033,6 +1100,7 @@ export function DocumentWindow({
             </>
           )}
         </div>
+        )}
       </footer>
       )}
     </WindowFrame>

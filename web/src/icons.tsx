@@ -29,7 +29,7 @@ import maximize from '@material-symbols/svg-400/rounded/crop_square.svg?raw';
 import restore from '@material-symbols/svg-400/rounded/filter_none.svg?raw';
 import history from '@material-symbols/svg-400/rounded/history.svg?raw';
 import help from '@material-symbols/svg-400/rounded/help.svg?raw';
-import menu from '@material-symbols/svg-400/rounded/more_vert.svg?raw';
+import menu from '@material-symbols/svg-400/rounded/more_horiz.svg?raw';
 import power from '@material-symbols/svg-400/rounded/power_settings_new.svg?raw';
 import tile from '@material-symbols/svg-400/rounded/view_quilt.svg?raw';
 import free from '@material-symbols/svg-400/rounded/picture_in_picture.svg?raw';
@@ -71,6 +71,9 @@ import slideshow from '@material-symbols/svg-400/rounded/slideshow.svg?raw';
 import pdf from '@material-symbols/svg-400/rounded/picture_as_pdf.svg?raw';
 import text from '@material-symbols/svg-400/rounded/description.svg?raw';
 import code from '@material-symbols/svg-400/rounded/code.svg?raw';
+import barHide from '@material-symbols/svg-400/rounded/bottom_panel_close.svg?raw';
+import barShow from '@material-symbols/svg-400/rounded/bottom_panel_open.svg?raw';
+import more from '@material-symbols/svg-400/rounded/more_horiz.svg?raw';
 import './icons.css';
 
 const svgs = {
@@ -80,7 +83,7 @@ const svgs = {
   history, help, menu, power, tile, free, search, sync, compare, zoomIn, zoomOut, keyboard, record, stopRecord, article, table, copy,
   arrowBack, arrowForward, toc, textDecrease, textIncrease, arrowUp, arrowDown, dropDown,
   filter, filterOff, visibility, palette, tune, check, download, upload, camera, region, monitor, fileOpen, fileSave,
-  group, slideshow, pdf, text, encoding, code,
+  group, slideshow, pdf, text, encoding, code, barHide, barShow, more,
 };
 
 export type IconName = keyof typeof svgs;
