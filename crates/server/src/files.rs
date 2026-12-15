@@ -302,10 +302,8 @@ pub(crate) async fn media(app: &App, path: &str, req: Request) -> Result<Respons
     if let Err(e) = std::fs::File::open(&file) {
         return Err(ApiError::Forbidden(format!("開けません: {path}: {e}")));
     }
-    let res = ServeFile::new(&file)
-        .oneshot(req)
-        .await
-        .map_err(|e| ApiError::Internal(e.to_string()))?;
+    // ServeFile の失敗の型は Infallible で、失敗しない
+    let Ok(res) = ServeFile::new(&file).oneshot(req).await;
     Ok(res.into_response())
 }
 
