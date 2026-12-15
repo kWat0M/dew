@@ -88,11 +88,21 @@ services:
       - CLAUDE_CONFIG_DIR=/home/dev/.claude
       # --- [5] Claude Code: 会話履歴の使用中の印に書く PC の名前（コンテナのホスト名は PC と違うため）---
       - SYNC_HOST=${SYNC_HOST:?.env に SYNC_HOST（この PC の uname -n の値）を設定してください}
+      # --- [6] Rust: 同時に動かすコンパイルとテストの数（既定は CPU のコア数で、下の mem_limit に収まらない）---
+      - CARGO_BUILD_JOBS=2
+      - NEXTEST_TEST_THREADS=2
 
     # --- [3] GUI ウィンドウ: 共有メモリ（Chrome と Xvfb の MIT-SHM が使う）---
     # コンテナ専用の /dev/shm を作る（既定の 64MB では Chrome が落ちる）。
     # ホストや他のコンテナの /dev/shm とは分かれる（ipc: host は使わない。共用のサーバで混ざるため）
     shm_size: 2gb
+
+    # --- [1] 基本設定: 使うメモリと CPU の上限（共用のサーバのメモリを使い切らないため）---
+    # 変えたら作り直す（compose/ で docker compose up -d。./dev.sh だけでは反映されない）
+    mem_limit: 8g
+    # mem_limit と同じ値にして、スワップを使わせない（書かないと、同じ量のスワップも使える）
+    memswap_limit: 8g
+    cpus: 4
 
 volumes:
   # --- [6] Rust ---
