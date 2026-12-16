@@ -196,10 +196,16 @@
   box-shadow: var(--md-sys-elevation-level2);
 }
 
-/* 目次(o)。Radix の Popover で、ウィンドウの右上に出す */
+/* 目次の位置の基準(文書の上端の、高さ 0 の帯) */
+.doc-toc-anchor {
+  flex: none;
+  height: 0;
+}
+
+/* 目次(o)。Radix の Popover で、文書の右上に出す。高さは画面の下端までに収める */
 .doc-toc {
   width: 280px;
-  max-height: 60vh;
+  max-height: min(60vh, var(--radix-popover-content-available-height));
   display: flex;
   flex-direction: column;
   padding: 8px 0;

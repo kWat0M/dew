@@ -824,78 +824,83 @@ export function DocumentWindow({
       icon={isImage ? 'image' : isText && !isHtmlPath(path) ? 'text' : 'article'}
     >
       <Popover.Root open={toc !== null} onOpenChange={(o) => !o && setToc(null)}>
+        {/* 目次の位置の基準: 文書の上端に幅いっぱいの高さ 0 の帯を置き、その右端の下に出す */}
         <Popover.Anchor asChild>
-          <div
-            ref={scroller}
-            className={`doc-scroll${isImage ? ' image' : ''}${deck ? ' slide' : ''}${scripts ? ' scripts' : ''}`}
-            data-capture="dom"
-            data-testid="doc-scroll"
-            style={{ ['--doc-scale' as string]: DOC_SCALES[scale] }}
-            onScroll={(e) => scrolls.current.set(index, e.currentTarget.scrollTop)}
-          >
-            {isImage ? (
-              <div className="doc-image">
-                <img src={api.mediaUrl(path)} alt={name} data-testid="doc-image" />
-              </div>
-            ) : error && !doc ? (
-              <div className="doc-message" role="alert">
-                {error}
-              </div>
-            ) : !doc ? (
-              <div className="doc-message">{ja.loading}</div>
-            ) : deck ? (
-              <Suspense fallback={<div className="doc-message">{ja.loading}</div>}>
-                <SlideView
-                  deck={deck}
-                  page={sectionDeck ? 0 : shownPage}
-                  number={sectionDeck ? section! + 1 : undefined}
-                  path={path}
-                  root={root}
-                  externalImages={externalImages}
-                  zoom={DOC_SCALES[scale]!}
-                  onLink={follow}
-                />
-              </Suspense>
-            ) : large ? (
-              <div className="md-body" data-testid="doc-body">
-                <pre className="md-plain">{doc.text}</pre>
-              </div>
-            ) : scripts ? (
-              <div className="md-body html-body scripts" data-testid="doc-body">
-                <ScriptHtmlFrame
-                  path={path}
-                  reload={reload}
-                  scale={DOC_SCALES[scale]!}
-                  onNotice={(n) => onMessage(n.kind === 'storage' ? ja.htmlStorage(n.name) : ja.htmlScriptError(n.message))}
-                />
-              </div>
-            ) : isHtml ? (
-              <div className="md-body html-body" data-testid="doc-body">
-                <HtmlFrame path={path} reload={reload} scale={DOC_SCALES[scale]!} onLink={follow} onDocument={setHtmlDoc} />
-              </div>
-            ) : (
-              <Suspense fallback={<div className="doc-message">{ja.loading}</div>}>
-                <MarkdownView
-                  text={showSource ? textToMarkdown(path, doc.text, isHtmlPath(path) ? 'xml' : 'markdown') : isText ? textToMarkdown(path, doc.text) : doc.text}
-                  path={path}
-                  root={root}
-                  externalImages={externalImages}
-                  onLink={follow}
-                  onCopyCode={copyCode}
-                  className={isText || showSource ? 'text-doc' : undefined}
-                />
-              </Suspense>
-            )}
-          </div>
+          <div className="doc-toc-anchor" />
         </Popover.Anchor>
+        <div
+          ref={scroller}
+          className={`doc-scroll${isImage ? ' image' : ''}${deck ? ' slide' : ''}${scripts ? ' scripts' : ''}`}
+          data-capture="dom"
+          data-testid="doc-scroll"
+          style={{ ['--doc-scale' as string]: DOC_SCALES[scale] }}
+          onScroll={(e) => scrolls.current.set(index, e.currentTarget.scrollTop)}
+        >
+          {isImage ? (
+            <div className="doc-image">
+              <img src={api.mediaUrl(path)} alt={name} data-testid="doc-image" />
+            </div>
+          ) : error && !doc ? (
+            <div className="doc-message" role="alert">
+              {error}
+            </div>
+          ) : !doc ? (
+            <div className="doc-message">{ja.loading}</div>
+          ) : deck ? (
+            <Suspense fallback={<div className="doc-message">{ja.loading}</div>}>
+              <SlideView
+                deck={deck}
+                page={sectionDeck ? 0 : shownPage}
+                number={sectionDeck ? section! + 1 : undefined}
+                path={path}
+                root={root}
+                externalImages={externalImages}
+                zoom={DOC_SCALES[scale]!}
+                onLink={follow}
+              />
+            </Suspense>
+          ) : large ? (
+            <div className="md-body" data-testid="doc-body">
+              <pre className="md-plain">{doc.text}</pre>
+            </div>
+          ) : scripts ? (
+            <div className="md-body html-body scripts" data-testid="doc-body">
+              <ScriptHtmlFrame
+                path={path}
+                reload={reload}
+                scale={DOC_SCALES[scale]!}
+                onNotice={(n) => onMessage(n.kind === 'storage' ? ja.htmlStorage(n.name) : ja.htmlScriptError(n.message))}
+              />
+            </div>
+          ) : isHtml ? (
+            <div className="md-body html-body" data-testid="doc-body">
+              <HtmlFrame path={path} reload={reload} scale={DOC_SCALES[scale]!} onLink={follow} onDocument={setHtmlDoc} />
+            </div>
+          ) : (
+            <Suspense fallback={<div className="doc-message">{ja.loading}</div>}>
+              <MarkdownView
+                text={showSource ? textToMarkdown(path, doc.text, isHtmlPath(path) ? 'xml' : 'markdown') : isText ? textToMarkdown(path, doc.text) : doc.text}
+                path={path}
+                root={root}
+                externalImages={externalImages}
+                onLink={follow}
+                onCopyCode={copyCode}
+                className={isText || showSource ? 'text-doc' : undefined}
+              />
+            </Suspense>
+          )}
+        </div>
         <Popover.Portal>
           <Popover.Content
             className="doc-toc"
             data-testid="doc-toc"
             side="bottom"
             align="end"
-            sideOffset={-40}
+            sideOffset={8}
             alignOffset={8}
+            // 上へ回り込むと画面の外へはみ出すので、下に出したまま高さを画面に収める(.doc-toc の max-height)
+            avoidCollisions={false}
+            collisionPadding={8}
             onOpenAutoFocus={(e) => e.preventDefault()}
             onInteractOutside={(e) => {
               if (tocButton.current?.contains(e.target as Node)) e.preventDefault();
