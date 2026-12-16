@@ -636,6 +636,9 @@ export function Canvas(p: Props) {
     if (keepStage) setKeepStage(false);
     else if (stage !== null && ws.some((w) => !before.has(String(w.id)))) setStage(null);
   }
+  // 最大化している間に、隠れているウィンドウへフォーカスが移ったら(Home から開いたときなど)、そのウィンドウを最大化して出す。
+  // でないと、操作モードの枠も見えないまま、隠れたウィンドウへキーが行く
+  if (fullView && stageGroup === undefined && p.focused !== null && p.focused !== maximized && ws.some((w) => w.id === p.focused)) setMaximized(p.focused);
 
   // グループを出している間は、そのウィンドウだけをキャンバス全体にタイルで並べる(最小化していても出す)。
   // 最大化しているウィンドウは、最小化していても出す(H / L で出しても最小化は解かない。21.2)

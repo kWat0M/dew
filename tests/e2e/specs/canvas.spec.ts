@@ -102,6 +102,34 @@ test('最小化したウィンドウはタスクバーから戻り、最大化�
   expect(await first.boundingBox()).toEqual(before);
 });
 
+// 最大化して操作モードのまま Home から開いたものは、隠れずに最大化して出し、操作モードで始まる(2026-12-16)
+test('最大化中に Home から開いたファイルは、最大化して出して操作モードにする', async ({ page, dew }) => {
+  await start(page, dew);
+  for (const name of ['image.jpg', 'image.png']) {
+    await current(page).getByRole('option', { name }).click();
+    await page.keyboard.press(' ');
+  }
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('player-window')).toHaveCount(2);
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('f');
+  await page.keyboard.press('i');
+  await expect(win(page, 'image.png')).toHaveClass(/op-mode/);
+  await page.keyboard.press('Tab');
+  await current(page).getByRole('option', { name: 'mp4v.mp4' }).click();
+  await page.keyboard.press('Enter');
+  const opened = win(page, 'mp4v.mp4');
+  await expect(opened).toHaveClass(/maximized/);
+  await expect(opened).toHaveClass(/op-mode/);
+  await expect(win(page, 'image.png')).not.toHaveClass(/maximized/);
+  const area = (await page.getByTestId('canvas-area').boundingBox())!;
+  expect((await opened.boundingBox())!.width).toBeGreaterThan(area.width - 4);
+  // 操作モードのキーは開いたウィンドウに効く(k で一時停止)
+  await expect.poll(() => paused(page, 'mp4v.mp4')).toBe(false);
+  await page.keyboard.press('k');
+  await expect.poll(() => paused(page, 'mp4v.mp4')).toBe(true);
+});
+
 test('ノーマルモードの m でフォーカス中のウィンドウを最小化する(操作モードの m はミュートのまま)', async ({ page, dew }) => {
   await start(page, dew);
   await openFour(page);
