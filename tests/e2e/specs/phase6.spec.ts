@@ -1,5 +1,5 @@
 // フェーズ6の受け入れ基準(docs/spec.md 11章): ドキュメントウィンドウと Markdown。文字コードの判定は Rust のテスト(crates/dew/tests/phase6.rs)
-import { appendFileSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { appendFileSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import type { Locator, Page } from '@playwright/test';
 import { copyMd, current, expect, selected, start, test, type Dew } from '../lib/dew';
@@ -149,6 +149,28 @@ test('ページ内リンクと目次で見出しへ移動する', async ({ page,
   // [ で前の見出しへ
   await page.keyboard.press('[');
   await expect.poll(() => headingAtTop(win, '数式')).toBe(true);
+});
+
+// 目次は文書の右上の内側に出し、見出しが多くても画面の上下にはみ出さない(2026-12-16。上へ回り込んで画面の外に出ていた)
+test('見出しの多い文書の目次は、文書の右上から画面の中に収まる', async ({ page, dew }) => {
+  const dir = copyMd(dew);
+  writeFileSync(join(dir, 'many.md'), Array.from({ length: 30 }, (_, i) => `## 見出し${i + 1}\n\n本文${i + 1}\n`).join('\n'));
+  for (const height of [720, 400]) {
+    await page.setViewportSize({ width: 1280, height });
+    await start(page, dew);
+    const win = await openDoc(page, dew, 'many.md');
+    await page.keyboard.press('o');
+    const toc = page.getByTestId('doc-toc');
+    await expect(toc).toBeVisible();
+    const box = (await toc.boundingBox())!;
+    const scroll = (await win.getByTestId('doc-scroll').boundingBox())!;
+    expect(box.y).toBeGreaterThanOrEqual(scroll.y);
+    expect(box.y + box.height).toBeLessThanOrEqual(height);
+    expect(box.x + box.width).toBeLessThanOrEqual(scroll.x + scroll.width);
+    // 先頭の見出しを押して移れる
+    await toc.getByRole('option', { name: '見出し1', exact: true }).click();
+    await expect(toc).toBeHidden();
+  }
 });
 
 // 基準6: ファイルを書き換えると1秒以内に描画し直し、スクロール位置が変わらない
